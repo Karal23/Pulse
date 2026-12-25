@@ -16,6 +16,7 @@ struct LinesView: View {
     @Binding var path: NavigationPath
     @Environment(Monitor.self) private var monitor
     @Environment(\.dynamicTypeSize) private var type
+    @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var selection: Selection?
     @State private var showInfo = false
     @State private var search = ""
@@ -142,8 +143,20 @@ struct LinesView: View {
                              : AnyLayout(HStackLayout(spacing: 8))
         return VStack(alignment: .leading, spacing: 4) {
             layout {
-                Text(title).font(.title3.weight(.bold))
-                    .foregroundStyle(count > 0 ? Color.amber : Color.primary)
+                HStack(spacing: 8) {
+                    if selected == nil {
+                        SyncBeacon(stale: monitor.problem != nil || coverage.observed == 0, offline: false,
+                                   warning: count > 0, live: path.isEmpty && !showInfo)
+                    } else {
+                        Image(systemName: "clock.fill").foregroundStyle(Color.pulse)
+                            .frame(width: 22, height: 22)
+                    }
+                    Text(title).font(.title3.weight(.bold))
+                        .foregroundStyle(count > 0 ? Color.amber : Color.primary)
+                        .contentTransition(reduced ? .identity : .numericText())
+                }
+                .animation(reduced ? nil : .smooth(duration: 0.22), value: title)
+                .animation(reduced ? nil : .easeOut(duration: 0.18), value: selected == nil)
                 if !stacked { Spacer(minLength: 0) }
                 if coverage.observed > 0 {
                     Text(totals).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
@@ -238,7 +251,7 @@ private struct ServerLines: View {
                 .accessibilityIdentifier("line-" + server.id + "-" + line.probe.rawValue)
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ReadingPress(tint: .pulse))
     }
 
     private func row(_ line: LineSurvey.Line, index: Int, reading: LineSurvey.Reading,

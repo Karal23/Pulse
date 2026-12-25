@@ -49,24 +49,8 @@ extension ServicePlan {
         return (currency ?? "") + price + (period.isEmpty ? "" : " / " + period)
     }
 
-    func dateString(year: Bool = false) -> String {
-        guard let expiry else { return "未设置" }
-        let parts = Self.calendar.dateComponents([.year, .month, .day], from: expiry)
-        let prefix = year ? "\(parts.year!)年" : ""
-        return prefix + "\(parts.month!)月\(parts.day!)日"
-    }
-
-    func countdown(at date: Date) -> String {
-        guard let days = daysLeft(at: date) else { return "未设到期日" }
-        if days < 0 { return "已过期 \(-days) 天" }
-        if days == 0 { return "今天到期" }
-        if days == 1 { return "明天到期" }
-        if days <= 31 { return "\(days) 天后到期" }
-        return dateString(year: !Self.calendar.isDate(expiry!, equalTo: date, toGranularity: .year)) + "到期"
-    }
-
-    func expiryTint(at date: Date) -> Color {
-        guard let days = daysLeft(at: date), days <= 7 else { return .secondary }
+    func expiryTint(at date: Date, normal: Color = .secondary) -> Color {
+        guard let days = daysLeft(at: date), days <= 7 else { return normal }
         return days <= 0 ? .alertRed : .amber
     }
 }
@@ -124,7 +108,7 @@ struct HomePlans: View {
                         if let server = plans.nearest {
                             Text(server.plan.countdown(at: date))
                                 .font(.system(.headline, design: .rounded, weight: .bold))
-                                .foregroundStyle((server.plan.daysLeft(at: date) ?? 8) <= 7 ? Color.amber : .primary)
+                                .foregroundStyle(server.plan.expiryTint(at: date, normal: .primary))
                             Text(server.name).foregroundStyle(.secondary).font(.footnote)
                         } else {
                             Text("\(plans.expired) 台已过期").font(.headline).foregroundStyle(Color.alertRed)
@@ -156,7 +140,7 @@ struct HomePlans: View {
         .fixedSize(horizontal: false, vertical: true)
         .padding(.horizontal, 15)
         .padding(.vertical, 10)
-        .background(Color.surface.opacity(0.90), in: .rect(cornerRadius: 20))
+        .readingSurface(radius: 20)
         .contentShape(.rect)
     }
 }

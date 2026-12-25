@@ -22,6 +22,7 @@ struct NodeDirectory: View {
     @State private var sortKey: ComparisonColumn?
     @State private var ranks: [String: Int] = [:]
     @State private var priorities: [String: Int] = [:]
+    @Namespace private var activeColumn
 
     private var stacked: Bool { type >= .xxLarge }
     private var animation: Animation? { reduced ? nil : .snappy(duration: 0.3) }
@@ -78,17 +79,26 @@ struct NodeDirectory: View {
                 } else {
                     ForEach(sections.filter(\.primary), id: \.self) { section in
                         Section {
-                            if section == .resources {
-                                ResourceTotals(cluster: scope, dashboard: dashboard, path: $path)
-                            } else if section == .plans {
-                                PlanTotals(cluster: scope)
-                            } else if section == .network {
-                                NetworkTotals(cluster: scope, wholeScope: rows.count == cluster.members.count, path: $path)
+                            // Keep the title inside the jump target. List scrolls to
+                            // the first row, leaving section headers above the bar.
+                            VStack(alignment: .leading, spacing: 12) {
+                                let symbol = section == .resources ? "cpu" :
+                                    section == .plans ? "calendar" : "arrow.up.arrow.down"
+                                MachineHeader(section.rawValue, symbol: symbol, id: "table-" + section.prefix)
+                                if section == .resources {
+                                    ResourceTotals(cluster: scope, dashboard: dashboard, path: $path)
+                                } else if section == .plans {
+                                    PlanTotals(cluster: scope)
+                                } else if section == .network {
+                                    NetworkTotals(cluster: scope, wholeScope: rows.count == cluster.members.count, path: $path)
+                                }
                             }
+                            .padding(.top, 4)
+                            .id(section)
                             headings(section)
                                 .listRowInsets(.vertical, 0)
                             if section == .resources {
-                                ForEach(rows) { server in
+                                ForEach(rows.enumerated(), id: \.offset) { _, server in
                                     ServerLink(server: server, online: server.isOnline(at: cluster.date),
                                                dashboard: dashboard, style: stacked || fullReadings ? .complete : .compact,
                                                rise: rises[server.id], path: $path)
@@ -98,9 +108,6 @@ struct NodeDirectory: View {
                             } else {
                                 comparison(section, rows: rows)
                             }
-                        } header: {
-                            Text(section.rawValue).font(.headline).foregroundStyle(Color.primary)
-                                .textCase(nil).id(section)
                         }
                     }
                     more(sections.filter { !$0.primary }, rows: rows, cluster: scope)
@@ -173,10 +180,13 @@ struct NodeDirectory: View {
                             Text(key.rawValue).foregroundStyle(.primary)
                             Spacer()
                             Image(systemName: expanded.contains(key) ? "minus.circle" : "plus.circle")
+                                .foregroundStyle(expanded.contains(key) ? Color.pulse : Color.secondary)
+                                .contentTransition(reduced ? .identity : .symbolEffect(.replace))
                         }
                         .contentShape(.rect)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(ReadingPress(tint: .pulse))
+                    .accessibilityValue(expanded.contains(key) ? "已展开" : "已收起")
                     .accessibilityIdentifier("toggle-" + key.rawValue).id(key)
                     if expanded.contains(key) {
                         if key == .monthly || key == .transfer {
@@ -236,7 +246,7 @@ struct NodeDirectory: View {
     }
 
     @ViewBuilder private var filters: some View {
-        let picker = Picker("筛选", selection: $filter) {
+        let picker = Picker("筛选", selection: $filter.animation(animation)) {
             ForEach(NodeFilter.allCases, id: \.self) { value in
                 Text(value.rawValue).tag(value)
             }
@@ -262,16 +272,28 @@ struct NodeDirectory: View {
             .accessibilityLabel("恢复默认排序")
             .accessibilityIdentifier(section == .resources ? "sort-default" : "reset-" + section.rawValue)
             ForEach(columns, id: \.self) { column in
-                Button { captureOrder(column == sortKey ? nil : column) } label: {
+                Button {
+                    captureOrder(column == sortKey ? nil : column)
+                } label: {
                     HStack(spacing: 2) {
                         Text(column.heading)
                         if column == sortKey {
-                            Image(systemName: column.ascending ? "arrow.up" : "arrow.down").font(.caption2.bold())
+                            Image(systemName: column.ascending ? "arrow.up" : "arrow.down")
+                                .font(.caption2.bold())
+                                .transition(.scale(scale: 0.65).combined(with: .opacity))
                         }
                     }
                     .foregroundStyle(column == sortKey ? Color.pulse : .secondary)
                     .lineLimit(stacked ? nil : 1).minimumScaleFactor(0.78)
-                    .frame(width: stacked ? nil : width(section), alignment: section == .resources ? .center : .trailing)
+                    .padding(.vertical, 5)
+                    .padding(.horizontal, column == sortKey ? 6 : 0)
+                    .background {
+                        if column == sortKey {
+                            Capsule().fill(Color.pulse.opacity(0.10))
+                                .matchedGeometryEffect(id: section, in: activeColumn)
+                        }
+                    }
+                    .frame(width: stacked ? nil : width(column, in: section), alignment: section == .resources ? .center : .trailing)
                     .frame(minHeight: 44)
                     .contentShape(.rect)
                 }
@@ -280,13 +302,15 @@ struct NodeDirectory: View {
                 .accessibilityIdentifier("sort-" + (section == .resources ? "" : section.prefix + "-") + column.heading)
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ReadingPress())
         .font(.footnote.weight(.semibold))
         .foregroundStyle(.secondary)
+        .animation(animation, value: sortKey)
     }
 
-    private func width(_ section: ComparisonSection) -> CGFloat {
+    private func width(_ column: ComparisonColumn, in section: ComparisonSection) -> CGFloat {
         if section == .resources { return 56 }
+        if section == .plans { return column == .expiry ? 91 : 64 }
         return section.columns.count == 2 ? 102 : 69
     }
 
@@ -303,7 +327,7 @@ struct NodeDirectory: View {
         let maxima = samples.map { $0.max() }
         let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
                              : AnyLayout(HStackLayout(spacing: 6))
-        return ForEach(rows) { server in
+        return ForEach(rows.enumerated(), id: \.offset) { _, server in
             NavigationLink(value: server.id) {
                 layout {
                     Text(server.name).font(.subheadline.weight(.semibold)).lineLimit(stacked ? nil : 2)
@@ -313,13 +337,14 @@ struct NodeDirectory: View {
                         ComparisonCell(server: server, date: cluster.date, key: columns[i],
                                        total: section == .network ? totals[i] : nil,
                                        maximum: section.primary ? nil : maxima[i], stacked: stacked)
-                            .frame(width: stacked ? nil : width(section), alignment: .trailing)
+                            .frame(width: stacked ? nil : width(columns[i], in: section), alignment: .trailing)
                     }
                 }
                 .frame(minHeight: 44)
                 .padding(.vertical, stacked ? 9 : 4)
                 .contentShape(.rect)
                 .accessibilityElement(children: .combine)
+                .comparisonReading(server.id, reduced: reduced)
             }
             .navigationLinkIndicatorVisibility(.hidden)
             .listRowInsets(.vertical, 0)

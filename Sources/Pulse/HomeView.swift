@@ -38,7 +38,7 @@ struct HomeView: View {
             if search.isEmpty {
                 HomeDigest(cluster: cluster, rises: Array(rises.values), path: $path,
                            compare: compare, showLines: showLines)
-                    .buttonStyle(.plain)
+                    .buttonStyle(ReadingPress())
                     .listRowInsets(.horizontal, 23)
                     .listRowInsets(.vertical, 0)
                     .listRowSeparator(.hidden)
@@ -116,7 +116,7 @@ struct HomeView: View {
             .animation(reduced ? nil : .easeInOut(duration: 0.25), value: cluster.outsideIssues > 0)
             if !large { Spacer(minLength: 0) }
             if dashboard.groups.count > 1 {
-                ScopeMenu(groups: dashboard.groups, fullWidth: large).buttonStyle(.plain)
+                ScopeMenu(groups: dashboard.groups, fullWidth: large, inList: true)
             }
         }
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -179,7 +179,7 @@ private struct HomeDigest: View {
                     HomePlans(plans: plans, date: cluster.date)
                 }
                 .padding(.top, 13)
-                .accessibilityHint("按到期日期查看各台流量和到期日")
+                .accessibilityHint("按到期顺序查看各台流量和剩余天数")
                 .accessibilityIdentifier("homePlans")
             }
         }
@@ -191,7 +191,8 @@ private struct HomeDigest: View {
             Button { compare(.resources, .all) } label: {
                 HStack(spacing: 8) {
                     SyncBeacon(stale: monitor.problem != nil, offline: !cluster.offline.isEmpty,
-                               warning: !cluster.attention.isEmpty || !rises.isEmpty)
+                               warning: !cluster.attention.isEmpty || !rises.isEmpty,
+                               live: path.isEmpty && !cluster.online.isEmpty)
                     Text(onlineText)
                         .font(.system(.title2, design: .rounded, weight: .bold))
                         .lineLimit(type.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.78)
@@ -339,33 +340,6 @@ private struct HomeDigest: View {
         .lineLimit(type.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.78)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
-    }
-}
-
-// Draw attention to a change of status without blinking on every report.
-private struct SyncBeacon: View {
-    let stale: Bool
-    let offline: Bool
-    let warning: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduced
-
-    var body: some View {
-        let tint: Color = stale ? .secondary : offline ? .alertRed : warning ? .amber : .ocean
-        ZStack {
-            Circle().fill(tint.opacity(0.15))
-            if !reduced {
-                Circle().stroke(tint, lineWidth: 1.4)
-                    .keyframeAnimator(initialValue: 1.0, trigger: tint) { content, t in
-                        content.scaleEffect(0.5 + 1.1 * t).opacity(0.8 * (1 - t))
-                    } keyframes: { _ in
-                        MoveKeyframe(0.0)
-                        CubicKeyframe(1.0, duration: 0.82)
-                    }
-            }
-            Circle().fill(tint.gradient).padding(5)
-        }
-        .frame(width: 22, height: 22)
-        .accessibilityHidden(true)
     }
 }
 #endif

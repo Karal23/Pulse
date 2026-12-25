@@ -88,7 +88,7 @@ struct MachinePlan: View {
                         }
                         .frame(minHeight: 44).contentShape(.rect)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(ReadingPress(tint: .pulse))
                     .accessibilityLabel("流量与续费")
                     .accessibilityValue(expanded ? "已展开" : "已收起")
                     .accessibilityIdentifier("planDetails")
@@ -125,8 +125,8 @@ struct MachinePlan: View {
                 }
                 if plan.expiry != nil {
                     Divider()
-                    LabeledContent("到期日") {
-                        Text(plan.dateString(year: true)).foregroundStyle(plan.expiryTint(at: date))
+                    LabeledContent("到期时间") {
+                        Text(plan.countdown(at: date)).foregroundStyle(plan.expiryTint(at: date))
                     }
                     .font(.subheadline.weight(.medium)).accessibilityIdentifier("expiryDate")
                 }

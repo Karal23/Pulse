@@ -2,9 +2,30 @@
 import SwiftUI
 import PulseCore
 
-enum HomeRoute: Hashable { case server(String) }
+// Choose the transition when entering. Changing Reduce Motion in the middle
+// of a session must not replace the destination and discard its history.
+enum HomeRoute: Hashable { case server(String, zoom: Bool) }
 
 private enum WorkspaceTab: Hashable { case home, compare, lines }
+
+// Animate only the arriving content. The native bar, its scroll behavior
+// and each tab's navigation path remain in the system's hands.
+private struct TabEntry: ViewModifier {
+    let selected: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var settled = false
+
+    func body(content: Content) -> some View {
+        let entering = selected && !settled && !reduced
+        content
+            .opacity(entering ? 0.72 : 1)
+            .onChange(of: selected, initial: true) {
+                withAnimation(selected && !reduced ? .smooth(duration: 0.26) : nil) {
+                    settled = selected
+                }
+            }
+    }
+}
 
 enum ComparisonSection: String, CaseIterable {
     case resources = "资源"
@@ -31,7 +52,7 @@ struct Overview: View {
     @Environment(Monitor.self) private var monitor
     @Environment(\.colorScheme) private var scheme
     @State private var editing = false
-    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.ambientMotion) private var motion
     @State private var tab = WorkspaceTab.home
     @State private var path = NavigationPath()
     @State private var comparisonPath = NavigationPath()
@@ -76,29 +97,29 @@ struct Overview: View {
                         linesPath = NavigationPath()
                         tab = .lines
                     }
+                    .modifier(TabEntry(selected: tab == .home))
                     .navigationTitle("Pulse")
                     .navigationSubtitle(panel.title + " · " + cluster.date.formatted(date: .omitted, time: .standard))
                     .toolbarTitleDisplayMode(.inlineLarge)
                     .toolbar { if path.isEmpty { ToolbarItem(placement: .topBarTrailing) { settings } } }
                     .navigationDestination(for: HomeRoute.self) { route in
                         switch route {
-                        case .server(let id):
-                            if reduced {
-                                ServerDetail(id: id, panel: panel, rises: survey.elevated)
-                            } else {
-                                ServerDetail(id: id, panel: panel, rises: survey.elevated)
-                                    .navigationTransition(.zoom(sourceID: id, in: cards))
-                            }
+                        case .server(let id, let zoom):
+                            let detail = ServerDetail(id: id, panel: panel, rises: survey.elevated)
+                            if zoom { detail.navigationTransition(.zoom(sourceID: id, in: cards)) }
+                            else { detail }
                         }
                     }
                     .navigationDestination(for: String.self) { id in
                         ServerDetail(id: id, panel: panel, rises: survey.elevated)
                     }
                 }
+                .environment(\.ambientMotion, motion && !editing && tab == .home)
             }
             Tab("对比", systemImage: "chart.bar.fill", value: WorkspaceTab.compare) {
                 NavigationStack(path: $comparisonPath) {
                     NodeDirectory(cluster: cluster, dashboard: data, survey: survey, request: $request, path: $comparisonPath)
+                        .modifier(TabEntry(selected: tab == .compare))
                         .navigationDestination(for: String.self) { id in
                             ServerDetail(id: id, panel: panel, rises: survey.elevated)
                         }
@@ -107,10 +128,12 @@ struct Overview: View {
                             ResourceDetail(usage: scope.resource(target.metric), cluster: scope, dashboard: data)
                         }
                 }
+                .environment(\.ambientMotion, motion && tab == .compare)
             }
             Tab("线路", systemImage: "waveform.path.ecg", value: WorkspaceTab.lines) {
                 NavigationStack(path: $linesPath) {
                     LinesView(cluster: cluster, dashboard: data, survey: survey, path: $linesPath)
+                        .modifier(TabEntry(selected: tab == .lines))
                         .navigationDestination(for: LineDestination.self) { line in
                             ServerDetail(id: line.server, panel: panel, rises: survey.elevated, focus: line)
                         }
@@ -118,6 +141,7 @@ struct Overview: View {
                             ServerDetail(id: id, panel: panel, rises: survey.elevated)
                         }
                 }
+                .environment(\.ambientMotion, motion && tab == .lines)
             }
         }
         .tabBarMinimizeBehavior(.onScrollDown)
@@ -164,6 +188,7 @@ struct Overview: View {
 struct ScopeMenu: View {
     let groups: [String]
     var fullWidth = false
+    var inList = false
     @Environment(Monitor.self) private var monitor
 
     private func name(_ group: String) -> String { group.isEmpty ? "未分组" : group }
@@ -176,15 +201,23 @@ struct ScopeMenu: View {
                     ForEach(groups, id: \.self) { group in Text(name(group)).tag(Optional(group)) }
                 }
             } label: {
-                HStack(spacing: 5) {
-                    Text(monitor.group.map(name) ?? "全部分组").lineLimit(fullWidth ? nil : 1)
+                let label = HStack(spacing: 6) {
+                    Text(monitor.group.map(name) ?? "全部分组")
+                        .lineLimit(fullWidth ? nil : 1)
                         .frame(maxWidth: fullWidth ? nil : 112)
                     Image(systemName: "chevron.down").font(.caption.bold())
                 }
-                .font(.subheadline.weight(.medium))
+                .font(.subheadline.weight(.semibold))
                 .fixedSize(horizontal: !fullWidth, vertical: true)
-                .frame(minHeight: 44)
-                .contentShape(.rect)
+                if inList {
+                    label.padding(.horizontal, 12)
+                        .frame(minHeight: 34)
+                        .glassEffect(.regular.interactive(), in: .capsule)
+                        .frame(minHeight: 44)
+                        .contentShape(.rect)
+                } else {
+                    label.frame(minHeight: 44).contentShape(.rect)
+                }
             }
             .tint(monitor.group == nil ? .primary : .pulse)
             .accessibilityIdentifier("scope")

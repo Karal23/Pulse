@@ -16,6 +16,7 @@ struct HistoryCard: View {
     let jump: (Date) -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.verticalSizeClass) private var heightClass
+    @Environment(\.accessibilityReduceMotion) private var reduced
 
     private var wide: Bool { heightClass == .compact && typeSize < .xxLarge }
 
@@ -28,7 +29,10 @@ struct HistoryCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            timeline
+            ZStack {
+                timeline.id(period).transition(.opacity)
+            }
+            .animation(reduced ? nil : .easeInOut(duration: 0.22), value: period)
             summary
         }
         .padding(.top, 6)
@@ -79,7 +83,7 @@ struct HistoryCard: View {
                     .frame(minHeight: 44)
                     .contentShape(.rect)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(ReadingPress(tint: .pulse))
                 .foregroundStyle(Color.pulse)
                 .accessibilityHint("在所有曲线上定位峰值时刻")
                 .accessibilityIdentifier("peak-" + metric.title(in: dashboard))
@@ -222,7 +226,10 @@ struct HistoryCard: View {
 
 struct PeriodPicker: View {
     @Binding var period: Period
+    let displayed: Period
     let privateAccess: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @ScaledMetric(relativeTo: .caption) private var indicatorWidth: CGFloat = 16
 
     var body: some View {
         Menu {
@@ -232,16 +239,30 @@ struct PeriodPicker: View {
                 }
             }
         } label: {
-            HStack(spacing: 4) {
-                Text("近 " + period.label)
-                Image(systemName: "chevron.down").font(.caption.bold())
+            HStack(spacing: 6) {
+                Text("近 " + displayed.label)
+                    .monospacedDigit()
+                    .contentTransition(reduced ? .identity : .numericText())
+                ZStack {
+                    if period != displayed {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Image(systemName: "chevron.down").font(.caption.bold())
+                    }
+                }
+                .frame(width: indicatorWidth)
             }
-            .font(.subheadline.weight(.medium))
+            .font(.subheadline.weight(.semibold))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5)
+            .frame(minHeight: 34)
+            .glassEffect(.regular.interactive(), in: .capsule)
             .frame(minHeight: 44)
             .contentShape(.rect)
         }
+        .animation(reduced ? nil : .smooth(duration: 0.24), value: displayed)
         .accessibilityLabel("时间范围")
-        .accessibilityValue(period.label)
+        .accessibilityValue(displayed == period ? displayed.label : "当前 \(displayed.label)，正在加载 \(period.label)")
         .accessibilityIdentifier("period")
     }
 }

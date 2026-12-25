@@ -72,6 +72,21 @@ private func panel(_ rows: String, config: String = "{}") throws -> Dashboard {
     #expect(invalid.servers[0].plan.limit == nil)
 }
 
+@Test func expiryCountdownKeepsDayUnitsAcrossMonthsAndYears() throws {
+    let start = try Date.ISO8601FormatStyle().parse("2026-12-30T16:00:00Z")
+    let value = try panel(#"{"id":"example","expire_date":"2026-12-31"},{"id":"unset"}"#)
+    let plan = value.servers[0].plan
+    for days in [1, 7, 8, 31, 32, 62, 205, 1096] {
+        let date = start.addingTimeInterval(-Double(days) * 86400)
+        #expect(plan.countdown(at: date) == "\(days) 天后到期")
+    }
+    #expect(plan.countdown(at: start.addingTimeInterval(-1)) == "1 天后到期")
+    #expect(plan.countdown(at: start) == "今天到期")
+    #expect(plan.countdown(at: start.addingTimeInterval(86399)) == "今天到期")
+    #expect(plan.countdown(at: start.addingTimeInterval(172800)) == "已过期 2 天")
+    #expect(value.servers[1].plan.countdown(at: start) == "未设到期日")
+}
+
 @Test func monthlyResetSurvivesInterleavedSocketReports() throws {
     let old = try panel("""
     {"id":"a","last_updated":1700000001,"cpu":12,"net_tx_monthly":200,"net_rx_monthly":300}

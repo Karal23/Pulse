@@ -15,6 +15,8 @@ struct ConnectionView: View {
     @State private var errorText: String?
     @State private var confirmRemoval = false
     @State private var appeared = false
+    private enum Field { case address, password }
+    @FocusState private var focused: Field?
     private let original: Panel?
 
     init(panel: Panel? = nil) {
@@ -41,14 +43,18 @@ struct ConnectionView: View {
 
     private var welcome: some View {
         GeometryReader { proxy in
+            // Let the keyboard compress the margins, keeping the wave's drawing
+            // surface at a constant size throughout interactive dismissal.
+            let tight = sizeClass == .compact || proxy.size.height < 580
             ScrollView {
                 VStack(spacing: 0) {
-                    Spacer(minLength: 18)
+                    Spacer(minLength: tight ? 6 : 18)
                     if sizeClass != .compact {
-                        SignalArt(revealed: reduceMotion || appeared)
+                        SignalArt(revealed: reduceMotion || appeared, paused: focused != nil)
                             .frame(maxWidth: 540)
-                            .frame(height: min(154, max(64, proxy.size.height * 0.24 - 32)))
-                            .padding(.bottom, 16)
+                            .frame(height: 142)
+                            .padding(.bottom, tight ? 8 : 16)
+                            .allowsHitTesting(false)
                             .accessibilityHidden(true)
                     }
                     Text("Pulse")
@@ -67,7 +73,13 @@ struct ConnectionView: View {
                             secretField.padding(.vertical, 6)
                         }
                         .padding(.horizontal, 16)
-                        .background(Color.surface, in: .rect(cornerRadius: 24))
+                        .readingSurface()
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                                .strokeBorder(Color.pulse.opacity(focused == nil ? 0 : 0.38), lineWidth: 1.25)
+                                .allowsHitTesting(false)
+                        }
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: focused)
                         Text("公开面板只需填写域名。私有面板请使用面板提供的只读 App 口令。")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
@@ -80,20 +92,28 @@ struct ConnectionView: View {
                                 Text(submitting ? "正在连接…" : "连接面板")
                             }
                             .font(.headline)
-                            .frame(maxWidth: .infinity, minHeight: 34)
-                            .transaction { $0.animation = nil }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 12)
+                            .frame(maxWidth: .infinity, minHeight: 54)
+                            .background(Color(red: 0.02, green: 0.34, blue: 0.82).gradient, in: .capsule)
+                            .overlay {
+                                Capsule().strokeBorder(.white.opacity(0.2), lineWidth: 0.75)
+                            }
+                            .contentShape(.capsule)
+                            .animation(reduceMotion ? nil : .smooth(duration: 0.2), value: submitting)
                         }
-                        .buttonStyle(.borderedProminent)
-                        .buttonBorderShape(.capsule)
-                        .controlSize(.large)
+                        .buttonStyle(ReadingPress())
+                        .opacity(hasAddress ? 1 : 0.45)
                         .disabled(!hasAddress)
+                        .animation(reduceMotion ? nil : .smooth(duration: 0.24), value: hasAddress)
                         .allowsHitTesting(!submitting)
                         .accessibilityIdentifier("connect")
                     }
                     .frame(maxWidth: 480)
                     .padding(.horizontal, 24)
-                    .padding(.top, sizeClass == .compact ? 18 : 40)
-                    Spacer(minLength: 32)
+                    .padding(.top, tight ? 12 : 40)
+                    Spacer(minLength: tight ? 14 : 32)
                     if sizeClass != .compact { Spacer(minLength: 0) }
                 }
                 .frame(maxWidth: .infinity, minHeight: proxy.size.height)
@@ -113,7 +133,9 @@ struct ConnectionView: View {
             } label: {
                 Image(systemName: appearance.symbol)
                     .font(.title3)
+                    .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
                     .frame(width: 44, height: 44)
+                    .glassEffect(.regular.interactive(), in: .circle)
                     .contentShape(.rect)
             }
             .foregroundStyle(.primary)
@@ -198,9 +220,11 @@ struct ConnectionView: View {
     private var addressField: some View {
         HStack(spacing: 14) {
             if !type.isAccessibilitySize {
-                Image(systemName: "globe").foregroundStyle(.secondary).frame(width: 24).accessibilityHidden(true)
+                Image(systemName: "globe").foregroundStyle(focused == .address ? Color.pulse : .secondary)
+                    .frame(width: 24).accessibilityHidden(true)
             }
             TextField(type.isAccessibilitySize ? "面板地址" : "面板域名或 HTTPS 地址", text: $address)
+                .focused($focused, equals: .address)
                 .keyboardType(.URL)
                 .textContentType(.URL)
                 .textInputAutocapitalization(.never)
@@ -217,9 +241,11 @@ struct ConnectionView: View {
     private var secretField: some View {
         HStack(spacing: 14) {
             if !type.isAccessibilitySize {
-                Image(systemName: "key").foregroundStyle(.secondary).frame(width: 24).accessibilityHidden(true)
+                Image(systemName: "key").foregroundStyle(focused == .password ? Color.pulse : .secondary)
+                    .frame(width: 24).accessibilityHidden(true)
             }
             SecureField("App 口令（可选）", text: $secret)
+                .focused($focused, equals: .password)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.go)
@@ -243,6 +269,7 @@ struct ConnectionView: View {
 
     private func submit() {
         guard canSubmit else { return }
+        focused = nil
         errorText = nil
         submitting = true
     }
@@ -261,28 +288,47 @@ struct ConnectionView: View {
 
 private struct SignalArt: View {
     let revealed: Bool
+    let paused: Bool
+    @Environment(\.ambientMotion) private var animate
 
     var body: some View {
-        ZStack {
-            ForEach(-10...10, id: \.self) { i in
-                PulseLine(offset: CGFloat(i))
-                    .trim(from: 0, to: revealed ? 1 : 0)
-                    .stroke(LinearGradient(colors: [.clear, .cyan, .pulse, .indigo, .clear],
-                                           startPoint: .leading, endPoint: .trailing),
-                            style: StrokeStyle(lineWidth: i == 0 ? 4.5 : 1.15, lineCap: .round))
-                    .opacity(i == 0 ? 1 : 0.42 - Double(abs(i)) * 0.026)
+        let running = animate && !paused
+        KeyframeAnimator(initialValue: 0.0, repeating: running) { progress in
+            let phase = running ? progress * .pi * 2 : 0
+            Canvas { context, size in
+                let rect = CGRect(origin: .zero, size: size)
+                let ink = GraphicsContext.Shading.linearGradient(
+                    Gradient(colors: [.clear, .cyan, .pulse, .indigo, .clear]),
+                    startPoint: .zero, endPoint: CGPoint(x: size.width, y: 0))
+                for i in -10...10 {
+                    let wave = PulseLine(offset: CGFloat(i), phase: phase)
+                    context.opacity = i == 0 ? 1 : 0.42 - Double(abs(i)) * 0.026
+                    context.stroke(wave.path(in: rect), with: ink,
+                                   style: StrokeStyle(lineWidth: i == 0 ? 4.5 : 1.15, lineCap: .round))
+                }
             }
+        } keyframes: { _ in
+            MoveKeyframe(0.0)
+            LinearKeyframe(1.0, duration: 7)
         }
+        .mask { Rectangle().scaleEffect(x: revealed ? 1 : 0, anchor: .leading) }
     }
 }
 
 private struct PulseLine: Shape {
     var offset: CGFloat
+    var phase: Double
 
     func path(in rect: CGRect) -> Path {
         let w = rect.width, h = rect.height
-        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: w * x, y: h * y) }
-        let d = offset * 0.009, m = 0.5 + d * 0.8
+        let angle = phase - offset * 0.18
+        let shift = 0.019 * sin(angle)
+        let amplitude = 1 + 0.105 * sin(angle - 1.1)
+        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            let drift = shift * sin(.pi * x)
+            return CGPoint(x: w * (x + drift), y: h * (0.5 + (y - 0.5) * amplitude))
+        }
+        let d = offset * (0.009 + 0.0018 * sin(phase)), m = 0.5 + d * 0.8
         return Path { p in
             p.move(to: point(0, m))
             p.addCurve(to: point(0.24, m), control1: point(0.08, m - d), control2: point(0.2, m))

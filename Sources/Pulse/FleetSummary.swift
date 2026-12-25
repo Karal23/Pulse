@@ -60,7 +60,7 @@ struct ResourceTotals: View {
                 .accessibilityIdentifier("capacity-" + title)
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ReadingPress(tint: .pulse))
         .padding(.vertical, 6)
     }
 
@@ -152,7 +152,7 @@ struct NetworkTotals: View {
                     }
                     .font(.subheadline).frame(minHeight: 44).contentShape(.rect)
                 }
-                .buttonStyle(.plain).accessibilityIdentifier("flowInsight")
+                .buttonStyle(ReadingPress(tint: .pulse)).accessibilityIdentifier("flowInsight")
             }
             if let amount = total.bytes {
                 Divider()

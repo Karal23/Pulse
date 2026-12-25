@@ -411,26 +411,66 @@ final class PulseUITests: XCTestCase {
             XCTAssertTrue(plans.label.contains(value), plans.label)
         }
         XCTAssertTrue((waitFor("server-node-3").value as? String)?.contains("剩余 54.6 GB") == true)
+        XCTAssertTrue((waitFor("server-node-2").value as? String)?.contains("62 天后到期") == true)
         plans.tap()
+        let title = waitFor("table-plan")
+        XCTAssertGreaterThan(title.frame.minY, waitFor("compareSections").frame.maxY)
         let summary = waitFor("planTotals").label
         for value in ["498 GB", "总限额", "2 TB", "7 天内到期", "2 台", "已过期"] {
             XCTAssertTrue(summary.contains(value), summary)
         }
         XCTAssertLessThan(waitFor("plan-node-3").frame.minY, waitFor("plan-node-1").frame.minY)
-        XCTAssertTrue(waitFor("plan-node-4").label.contains("已过期"))
+        XCTAssertTrue(waitFor("plan-node-4").label.contains("已过期 2 天"))
+        XCTAssertTrue(waitFor("plan-node-6").label.contains("205 天后到期"))
+        XCTAssertTrue(waitFor("plan-node-2").label.contains("62 天后到期"))
+        XCTAssertTrue(element("plan-node-1").label.contains("3 天后到期"))
         XCTAssertTrue(element("plan-node-1").label.contains("剩余 2.6 GB"))
+        let top = title.frame.minY
+        waitFor("sort-plan-已用").tap()
         waitFor("sort-plan-剩余").tap()
+        XCTAssertEqual(title.frame.minY, top, accuracy: 1)
         XCTAssertLessThan(element("plan-node-4").frame.minY, element("plan-node-1").frame.minY)
+        element("plan-node-6").tap()
+        XCTAssertTrue(waitFor("planShortcut").label.contains("205 天后到期"))
+        element("planShortcut").tap()
+        XCTAssertTrue(waitFor("expiryDate").label.contains("205 天后到期"))
+        waitFor("BackButton").tap()
         element("plan-node-3").tap()
         let plan = waitFor("planShortcut")
         XCTAssertTrue(plan.label.contains("剩余 54.6 GB") && plan.label.contains("今天到期"))
         plan.tap()
         XCTAssertTrue(waitFor("balance").label.contains("128 GB"))
         XCTAssertTrue(waitFor("expiryDate").isHittable)
+        XCTAssertTrue(element("expiryDate").label.contains("今天到期"))
         XCTAssertEqual(waitFor("planDetails").value as? String, "已展开")
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "上传与下载取较大值")).firstMatch.exists)
         waitFor("metric-进程").tap()
         XCTAssertTrue(waitFor("peak-进程").exists)
+        removePanel(back: 1)
+    }
+
+    func testSlowPeriodChangeKeepsExpandedHistoryInPlace() async {
+        launchUnconfigured()
+        enter("slow.test", into: "address")
+        waitFor("connect").tap()
+        waitFor("server-node-3").tap()
+        let download = waitFor("metric-下载")
+        let firstRange = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value CONTAINS %@", "峰值"), object: download)
+        await fulfillment(of: [firstRange], timeout: 15)
+        waitFor("metric-CPU").tap()
+        waitFor("peak-CPU")
+        let top = download.frame.minY
+        let period = waitFor("period")
+        period.tap()
+        waitFor("6 小时").tap()
+        XCTAssertTrue(element("peak-CPU").exists)
+        XCTAssertEqual(download.frame.minY, top, accuracy: 1)
+        let nextRange = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value == %@", "6 小时"), object: period)
+        await fulfillment(of: [nextRange], timeout: 15)
+        XCTAssertTrue(element("peak-CPU").isHittable)
+        XCTAssertEqual(download.frame.minY, top, accuracy: 1)
         removePanel(back: 1)
     }
 

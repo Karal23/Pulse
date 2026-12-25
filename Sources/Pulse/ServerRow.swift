@@ -18,6 +18,7 @@ struct ServerLink: View {
     let rise: LineSurvey.Line?
     @Binding var path: NavigationPath
     @Environment(Monitor.self) private var monitor
+    @Environment(\.accessibilityReduceMotion) private var reduced
 
     private var pinned: Bool { monitor.pins.contains(server.id) }
 
@@ -44,17 +45,19 @@ struct ServerLink: View {
         let content = ServerRow(server: server, online: online, pinned: pinned,
                                 dashboard: dashboard, style: style, rise: rise, date: monitor.lastContact ?? .now)
         if case .home(let cards) = style {
-            NavigationLink(value: HomeRoute.server(server.id)) {
+            NavigationLink(value: HomeRoute.server(server.id, zoom: !reduced)) {
                 content.padding(.horizontal, 16)
-                    .background(Color.surface, in: .rect(cornerRadius: 23))
+                    .readingSurface(radius: 23)
                     .contentShape(.rect(cornerRadius: 23))
             }
-                .buttonStyle(ServerPress())
+                .buttonStyle(ReadingPress())
                 .matchedTransitionSource(id: server.id, in: cards) { source in
                     source.background(Color.surface).clipShape(.rect(cornerRadius: 22))
                 }
         } else {
-            NavigationLink(value: server.id) { content }
+            NavigationLink(value: server.id) {
+                content.comparisonReading(server.id, reduced: reduced)
+            }
         }
     }
 
@@ -63,17 +66,6 @@ struct ServerLink: View {
             monitor.togglePin(server.id)
         }
         .tint(.pulse)
-    }
-}
-
-private struct ServerPress: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduced
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(!reduced && configuration.isPressed ? 0.975 : 1)
-            .opacity(configuration.isPressed ? 0.86 : 1)
-            .animation(reduced ? nil : .snappy(duration: 0.20), value: configuration.isPressed)
     }
 }
 
@@ -317,7 +309,7 @@ private struct ServerRow: View {
         return HStack(alignment: .firstTextBaseline, spacing: 4) {
             Image(systemName: metric == .download ? "arrow.down" : "arrow.up")
                 .font(.footnote.bold()).foregroundStyle(metric.tint)
-            Text(rate.value).font(.system(.subheadline, design: .rounded, weight: .medium)).monospacedDigit()
+            LiveNumber(rate.value).font(.system(.subheadline, design: .rounded, weight: .medium))
             Text(rate.unit).font(.footnote).foregroundStyle(.secondary)
         }
         .lineLimit(1)

@@ -69,6 +69,13 @@ package struct ServicePlan: Sendable {
         let start = Self.calendar.startOfDay(for: date)
         return Self.calendar.dateComponents([.day], from: start, to: expiry).day
     }
+
+    package func countdown(at date: Date) -> String {
+        guard let days = daysLeft(at: date) else { return "未设到期日" }
+        if days < 0 { return "已过期 \(-days) 天" }
+        if days == 0 { return "今天到期" }
+        return "\(days) 天后到期"
+    }
 }
 
 package struct Allowance: Sendable {

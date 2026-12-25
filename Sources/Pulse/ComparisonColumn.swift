@@ -55,7 +55,7 @@ enum ComparisonColumn: Hashable {
             }
         case .metric(.ping), .metric(.loss): "线路"
         case .balance: "剩余"
-        case .expiry: "到期日"
+        case .expiry: "到期时间"
         case .used: "已用"
         case .cores: "核数"
         case .uptime: "运行"
@@ -87,14 +87,7 @@ enum ComparisonColumn: Hashable {
         if self == .balance, server.plan.limit == nil { return server.plan.showsTraffic ? "未设限额" : "—" }
         guard let value = value(server, at: date) else { return "—" }
         switch self {
-        case .expiry:
-            let parts = ServicePlan.calendar.dateComponents([.month, .day], from: server.plan.expiry!)
-            let when = server.plan.daysLeft(at: date) ?? 0
-            if when < 0 { return "已过期" }
-            if when == 0 { return "今天" }
-            if when == 1 { return "明天" }
-            if when <= 7 { return "\(when) 天后" }
-            return "\(parts.month!)/\(parts.day!)"
+        case .expiry: return server.plan.countdown(at: date)
         case .metric(.extra(.reads)), .metric(.extra(.writes)), .cores: return Format.decimal(value)
         case .metric(let key): return Format.metric(key, value)
         case .uptime:
@@ -111,6 +104,7 @@ struct ComparisonCell: View {
     let total: Double?
     let maximum: Double?
     let stacked: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduced
 
     private var tint: Color {
         switch key {
@@ -131,6 +125,8 @@ struct ComparisonCell: View {
                 if stacked { Text(key.heading).foregroundStyle(.secondary); Spacer() }
                 Text(text).foregroundStyle(tint)
                     .lineLimit(stacked ? nil : 1).minimumScaleFactor(0.72)
+                    .contentTransition(reduced ? .identity : .numericText())
+                    .animation(reduced ? nil : .easeOut(duration: 0.24), value: text)
             }
             .font(.system(.subheadline, design: .rounded, weight: .medium))
             if let share {
@@ -147,6 +143,7 @@ struct ComparisonCell: View {
                 GeometryReader { frame in
                     Capsule().fill(Color.pulse.opacity(0.6))
                         .frame(width: frame.size.width * value / maximum)
+                        .animation(reduced ? nil : .smooth(duration: 0.3), value: value / maximum)
                 }
                 .frame(height: 4)
                 .background(.quaternary, in: .capsule)

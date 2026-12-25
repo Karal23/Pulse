@@ -9,11 +9,17 @@ struct ServerDetail: View {
     let rises: [Probe: LineSurvey.Line]
     @Environment(Monitor.self) private var monitor
     @Environment(\.scenePhase) private var phase
+    @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var period = Period.hour
-    @State private var samples: [Sample] = []
+    @State private var history: LoadedHistory?
     @State private var historyError: String?
-    @State private var historyTime: Date?
     @State private var requestID = UUID()
+
+    private struct LoadedHistory {
+        let period: Period
+        let samples: [Sample]
+        let fetched: Date
+    }
 
     init(id: String, panel: Panel, rises: [LineSurvey.Line], focus: LineDestination? = nil) {
         self.id = id
@@ -29,9 +35,13 @@ struct ServerDetail: View {
     var body: some View {
         if let dashboard = monitor.dashboard, let server = dashboard.server(id: id) {
             let pinned = monitor.pins.contains(id)
-            let window = HistoryWindow(history: samples, server: server, period: period, fetched: historyTime ?? .now)
-            MachineSnapshot(dashboard: dashboard, server: server, live: window, focus: focus, rises: rises, period: $period,
-                           privateAccess: !panel.password.isEmpty, loaded: historyTime != nil,
+            // Change the samples, time scale and label together when the request finishes.
+            let displayed = history?.period ?? period
+            let window = HistoryWindow(history: history?.samples ?? [], server: server, period: displayed,
+                                       fetched: history?.fetched ?? .now)
+            MachineSnapshot(dashboard: dashboard, server: server, live: window, focus: focus, rises: rises,
+                           period: displayed, requestedPeriod: $period,
+                           privateAccess: !panel.password.isEmpty, loaded: history != nil,
                            issue: historyError, retry: { requestID = UUID() })
                 .refreshable {
                     requestID = UUID()
@@ -44,13 +54,12 @@ struct ServerDetail: View {
                         Button(pinned ? "取消置顶" : "置顶", systemImage: pinned ? "pin.fill" : "pin") {
                             monitor.togglePin(id)
                         }
+                        .contentTransition(reduced ? .identity : .symbolEffect(.replace))
                         .accessibilityIdentifier("pin")
                         .sensoryFeedback(.selection, trigger: pinned)
                     }
                 }
                 .onChange(of: period) {
-                    samples = []
-                    historyTime = nil
                     requestID = UUID()
                 }
                 .task(id: phase == .active ? requestID : nil) {
@@ -67,14 +76,17 @@ struct ServerDetail: View {
     }
 
     private func loadHistory() async {
+        let requested = period
         historyError = nil
         do {
-            let data = try await monitor.client.history(panel, id: id, period: period)
-            try Task.checkCancellation()
-            samples = data
-            historyTime = .now
+            let data = try await monitor.client.history(panel, id: id, period: requested)
+            guard !Task.isCancelled, requested == period else { return }
+            history = LoadedHistory(period: requested, samples: data, fetched: .now)
         } catch {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, requested == period else { return }
+            if history?.period != requested || error as? PanelError == .access || error as? PanelError == .forbidden {
+                history = nil
+            }
             historyError = PanelError.message(for: error)
         }
     }
@@ -86,7 +98,8 @@ private struct MachineSnapshot: View {
     let live: HistoryWindow
     let focus: LineDestination?
     let rises: [Probe: LineSurvey.Line]
-    @Binding var period: Period
+    let period: Period
+    @Binding var requestedPeriod: Period
     let privateAccess: Bool
     let loaded: Bool
     let issue: String?
@@ -181,7 +194,8 @@ private struct MachineSnapshot: View {
                 }
             }
             .onChange(of: loaded, initial: true) {
-                guard loaded, !focused, let focus else { return }
+                guard loaded else { selection = nil; return }
+                guard !focused, let focus else { return }
                 focused = true
                 if let interval = focus.interval {
                     if let sample = live.lastSample(for: focus.probe, in: interval) {
@@ -216,7 +230,8 @@ private struct MachineSnapshot: View {
             if let activeProbe, !order.contains(activeProbe) { self.activeProbe = nil }
             probeOrder = order
         }
-        .onChange(of: period) { selection = nil; missingSample = false; focused = true; arrivalDate = nil }
+        .onChange(of: requestedPeriod) { selection = nil; missingSample = false; focused = true; arrivalDate = nil }
+        .onChange(of: period) { selection = nil }
         .onChange(of: selection != nil) { if selection != nil { missingSample = false } }
         .sensoryFeedback(.selection, trigger: selection != nil)
     }
@@ -272,6 +287,12 @@ private struct MachineSnapshot: View {
                 HStack(spacing: 6) {
                     Image(systemName: !online ? "minus.circle.fill" : note == nil ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                         .foregroundStyle(!online ? Color.alertRed : note == nil ? Color.ocean : Color.amber)
+                        .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+                        .background {
+                            if online && note == nil && monitor.problem == nil {
+                                SignalRing(color: .ocean).frame(width: 22, height: 22)
+                            }
+                        }
                         .accessibilityHidden(true)
                     let status = note ?? (online ? "在线" : "离线")
                     let count = status.split(separator: "，").count
@@ -295,11 +316,12 @@ private struct MachineSnapshot: View {
                     }
                 }
                 .frame(minHeight: 44)
+                .animation(reduceMotion ? nil : .smooth(duration: 0.23), value: note)
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("reportStatus")
             }
             if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
-            PeriodPicker(period: $period, privateAccess: privateAccess)
+            PeriodPicker(period: $requestedPeriod, displayed: period, privateAccess: privateAccess)
                 .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: true)
         }
         .font(.subheadline.weight(.medium))
@@ -506,7 +528,7 @@ private struct MachineSnapshot: View {
                     .lineLimit(stacked ? nil : 1).minimumScaleFactor(0.75)
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(ReadingPress(tint: .pulse))
                 .accessibilityIdentifier("planShortcut")
             }
         }
@@ -519,7 +541,7 @@ private struct MachineSnapshot: View {
             HStack(spacing: 5) {
                 Image(systemName: down ? "arrow.down.circle.fill" : "arrow.up.circle.fill")
                     .foregroundStyle(item.tint)
-                Text(reading(item)).monospacedDigit()
+                LiveNumber(reading(item))
                     .font(.system(.headline, design: .rounded, weight: .semibold))
                     .lineLimit(stacked ? nil : 1).minimumScaleFactor(0.78)
                 Spacer(minLength: 0)
@@ -576,6 +598,7 @@ private struct MachineSnapshot: View {
             }
             if let probe = activeProbe {
                 routeStats(probe)
+                    .id(probe)
                     .transition(.opacity)
             }
         }
@@ -627,7 +650,7 @@ private struct MachineSnapshot: View {
                 Button {
                     withAnimation(transition) { activeProbe = open ? nil : probe }
                 } label: { label }
-                .buttonStyle(.plain)
+                .buttonStyle(ReadingPress(tint: TraceKey.color(index), selected: open))
                 .accessibilityHint(open ? "显示全部线路" : "突出这条线路并查看统计")
                 .accessibilityAddTraits(open ? .isSelected : [])
                 .accessibilityAdjustableAction(adjustSelection)
@@ -776,7 +799,7 @@ private struct MachineSnapshot: View {
 
     private func number(_ item: Metric, font: Font.TextStyle = .body) -> some View {
         let high = item.needsAttention(active.value(item))
-        return Text(reading(item))
+        return LiveNumber(reading(item))
             .font(.system(font, design: .rounded, weight: .semibold))
             .foregroundStyle(fullLoss(item) ? Color.alertRed : high ? Color.amber : Color.primary)
             .monospacedDigit().lineLimit(1).minimumScaleFactor(0.74)
@@ -810,7 +833,7 @@ private struct MachineSnapshot: View {
         return Group {
             if hasTrend(item) {
                 Button { toggle(item) } label: { label }
-                    .buttonStyle(.plain)
+                    .buttonStyle(ReadingPress(tint: item.tint, selected: open, verticalOutset: 4))
                     .accessibilityLabel(name)
                     .accessibilityValue(detail)
                     .accessibilityHint(open ? "收起趋势图" : "展开趋势图，上下轻扫切换采样")
@@ -827,18 +850,18 @@ private struct MachineSnapshot: View {
     private func scrubArea<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         let plot = content()
         return GeometryReader { proxy in
-            plot
-                .overlay(alignment: .trailing) {
-                    // Reveal the existing canvas without rerasterizing its paths.
-                    if !reduceMotion {
-                        Color.surface
-                            .scaleEffect(x: revealed ? 0 : 1, anchor: .trailing)
-                            .allowsHitTesting(false)
-                    }
+            ZStack {
+                plot.id(period).transition(.opacity)
+            }
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: period)
+            .overlay {
+                if !revealed && (loading || !reduceMotion) {
+                    PlotGuide().transition(.opacity)
                 }
-                .contentShape(.rect)
-                .onTapGesture { point in inspect((point.x - 4) / max(1, proxy.size.width - 8)) }
-                .gesture(ScrubGesture { x in inspect((x - 4) / max(1, proxy.size.width - 8)) })
+            }
+            .contentShape(.rect)
+            .onTapGesture { point in inspect((point.x - 4) / max(1, proxy.size.width - 8)) }
+            .gesture(ScrubGesture { x in inspect((x - 4) / max(1, proxy.size.width - 8)) })
         }
         .padding(.trailing, compactInset)
         .accessibilityHidden(true)
@@ -878,15 +901,29 @@ private struct MachineSnapshot: View {
             .transition(.opacity)
         }
     }
-
-
 }
 
-extension View {
-    func metricGroup() -> some View {
-        padding(.horizontal, 16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.surface, in: .rect(cornerRadius: 24))
+// Reserve the real plot's footprint and grid during the first request.
+// A loading state must never look like a measurement.
+private struct PlotGuide: View {
+    var body: some View {
+        Canvas { context, size in
+            let rect = CGRect(origin: .zero, size: size).insetBy(dx: 4, dy: 4)
+            var grid = Path()
+            for i in 0...4 {
+                let x = rect.minX + rect.width * CGFloat(i) / 4
+                grid.move(to: CGPoint(x: x, y: rect.minY))
+                grid.addLine(to: CGPoint(x: x, y: rect.maxY))
+            }
+            for i in 0...2 {
+                let y = rect.minY + rect.height * CGFloat(i) / 2
+                grid.move(to: CGPoint(x: rect.minX, y: y))
+                grid.addLine(to: CGPoint(x: rect.maxX, y: y))
+            }
+            context.stroke(grid, with: .color(.secondary.opacity(0.24)), style: StrokeStyle(lineWidth: 0.7, dash: [2, 3]))
+        }
+        .background(Color.surface)
+        .allowsHitTesting(false)
     }
 }
 
