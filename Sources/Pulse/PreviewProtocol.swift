@@ -25,8 +25,8 @@ final class PreviewProtocol: URLProtocol {
         let host = url.host()
         let privileged = request.value(forHTTPHeaderField: "X-App-Password") == "sample"
         let now = Date.now.timeIntervalSince1970
-        let hours = Int(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
-            .first { $0.name == "hours" }?.value ?? "") ?? 1
+        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let hours = Int(query.first { $0.name == "hours" }?.value ?? "") ?? 1
         let code: Int
         var json: Any = [:] as [String: Any]
         switch host {
@@ -36,12 +36,23 @@ final class PreviewProtocol: URLProtocol {
             json = ["servers": []]
         case "denied.test": code = 403
         case "offline.test": code = 503
-        case "pulse.test", "private.test", "quiet.test", "slow.test", "live.test":
+        case "pulse.test", "private.test", "quiet.test", "slow.test", "live.test", "healthy.test":
             code = 200
+            let dashboard = Self.dashboard(now, quiet: host == "quiet.test", live: host == "live.test",
+                                           healthy: host == "healthy.test")
             if url.path.hasSuffix("/api/servers") {
-                json = Self.dashboard(now, quiet: host == "quiet.test", live: host == "live.test")
+                json = dashboard
             } else if url.path.hasSuffix("/api/history/all") {
-                json = host == "quiet.test" ? [] : Self.history(now, hours: hours)
+                let id = query.first { $0.name == "id" }?.value
+                let servers = dashboard["servers"] as? [[String: Any]]
+                if host == "quiet.test" {
+                    json = []
+                } else if let latest = servers?.first(where: { $0["id"] as? String == id }),
+                          let time = latest["last_updated"] as? Double {
+                    let series = Self.history(now, hours: hours, latest: latest, end: time / 1000)
+                    // Exercise the real-time marker when history trails the list by one interval.
+                    json = host == "live.test" ? Array(series.dropLast()) : series
+                }
             }
         default: code = 404
         }
@@ -52,7 +63,7 @@ final class PreviewProtocol: URLProtocol {
         client?.urlProtocolDidFinishLoading(self)
     }
 
-    private static func dashboard(_ now: Double, quiet: Bool, live: Bool) -> [String: Any] {
+    private static func dashboard(_ now: Double, quiet: Bool, live: Bool, healthy: Bool) -> [String: Any] {
         let nodes = [
             ("Tokyo Edge", "JP", "生产", 23.6, 47.0, 36),
             ("新加坡中转", "SG", "边缘", 8.2, 26.0, 58),
@@ -66,7 +77,7 @@ final class PreviewProtocol: URLProtocol {
             var row: [String: Any] = [
                 "id": "node-\(index)", "name": node.0, "region": node.1, "server_group": node.2,
                 "arch": "arm64", "os": "Debian GNU/Linux 13", "cpu_info": "Ampere Altra", "cpu_cores": 4,
-                "last_updated": (now - (index == 2 ? 3180.0 : 4.0)) * 1000,
+                "last_updated": (now - (index == 2 && !healthy ? 3180.0 : 4.0)) * 1000,
                 "boot_time": (now - 3246090) * 1000, "cpu": node.3, "ram_total": 4096,
                 "ram_used": node.4 * 40.96, "disk_total": 102400, "disk_used": 32571,
                 "net_in_speed": index == 0 ? 8102992 : 207360, "net_out_speed": index == 3 ? 1643682 : 63581,
@@ -75,7 +86,7 @@ final class PreviewProtocol: URLProtocol {
             ]
             if !quiet {
                 row["ping_ct"] = node.5
-                row["loss_ct"] = index == 3 ? 8 : 0
+                row["loss_ct"] = index == 3 && !healthy ? 8 : 0
                 row["ping_cu"] = node.5 + 11
                 row["loss_cu"] = 0
                 row["ping_cm"] = false
@@ -112,20 +123,32 @@ final class PreviewProtocol: URLProtocol {
         return ["servers": servers, "sysConfig": ["custom_ct_name": "电信", "custom_cu_name": "联通"]]
     }
 
-    private static func history(_ now: Double, hours: Int) -> [[String: Any]] {
-        (0...119).map { i in
+    private static func history(_ now: Double, hours: Int, latest: [String: Any], end: Double) -> [[String: Any]] {
+        (0...119).compactMap { i -> [String: Any]? in
+            let time = end - Double(119 - i) * Double(hours) * 30
+            guard time >= now - Double(hours) * 3600 else { return nil }
+            if i == 119 {
+                var row = latest
+                row["timestamp"] = time * 1000
+                return row
+            }
             let x = Double(i)
             let wave = sin(x * 0.25) * 6 + cos(x * 0.58) * 3 + sin(x * 4) * 3
             let burst = 48 * exp(-pow((x - 77) / 3, 2)) + 31 * exp(-pow((x - 33) / 6, 2))
             let cpu = 23.0 + wave + burst
-            let stamp = (now - 8 - Double(119 - i) * Double(hours) * 30) * 1000
-            return [
-                "timestamp": stamp, "cpu": cpu, "ram_used": 1592 + x * 3 + wave * 6, "ram_total": 4096,
+            let memory = (latest["ram_used"] as? Double ?? 1949) - (119 - x) * 3 + wave * 6
+            var row: [String: Any] = [
+                "timestamp": time * 1000, "cpu": cpu, "ram_used": memory, "ram_total": 4096,
                 "disk_used": 32021 + 550 * x / 119, "disk_total": 102400,
                 "net_in_speed": 240013 * cpu, "net_out_speed": 630000 + (burst - wave) * 32000,
-                "ping_ct": 36 + wave, "loss_ct": i % 23 == 0 ? 8 : 0,
-                "ping_cu": 54 - wave, "loss_cu": 0
-            ] as [String: Any]
+                "ping_ct": Double(latest["ping_ct"] as? Int ?? 36) + wave, "loss_ct": i % 23 == 0 ? 8 : 0,
+                "ping_cu": Double(latest["ping_cu"] as? Int ?? 54) - wave, "loss_cu": 0
+            ]
+            if let ping = latest["ping_node_1"] as? Int {
+                row["ping_node_1"] = ping == 0 && i > 112 ? 0 : Double(max(45, ping)) + wave
+                row["loss_node_1"] = ping == 0 && i > 112 ? 100 : 0
+            }
+            return row
         }
     }
 }

@@ -5,6 +5,7 @@ import PulseCore
 struct Overview: View {
     let panel: Panel
     @Environment(Monitor.self) private var monitor
+    @State private var priorities: [String: Int]?
     @State private var editing = false
     @State private var search = ""
     @State private var filter: Filter = .all
@@ -59,15 +60,17 @@ struct Overview: View {
             .navigationSubtitle(panel.title)
             .toolbarTitleDisplayMode(.inlineLarge)
             .toolbar {
-                if let data = monitor.dashboard, !data.servers.isEmpty {
-                    DefaultToolbarItem(kind: .search, placement: .topBarTrailing)
-                    ToolbarItem(placement: .topBarTrailing) { filterMenu(data) }
-                    ToolbarSpacer(.fixed, placement: .topBarTrailing)
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("面板设置", systemImage: "gearshape") { editing = true }
-                        .tint(.primary)
-                        .accessibilityIdentifier("settings")
+                if path.isEmpty {
+                    if let data = monitor.dashboard, !data.servers.isEmpty {
+                        DefaultToolbarItem(kind: .search, placement: .topBarTrailing)
+                        ToolbarItem(placement: .topBarTrailing) { filterMenu(data) }
+                        ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("面板设置", systemImage: "gearshape") { editing = true }
+                            .tint(.primary)
+                            .accessibilityIdentifier("settings")
+                    }
                 }
             }
             .navigationDestination(for: String.self) { id in
@@ -112,6 +115,7 @@ struct Overview: View {
                                  offlineSelected: filter == .offline, attentionSelected: filter == .attention,
                                  toggleOffline: { filter = filter == .offline ? .all : .offline },
                                  toggleAttention: { filter = filter == .attention ? .all : .attention })
+                        .padding(.bottom, 6)
                         .listRowInsets(.vertical, 0)
                         .listRowInsets(.horizontal, 6)
                         .listRowBackground(Color.clear)
@@ -151,26 +155,47 @@ struct Overview: View {
                 }
                 .listRowBackground(Color.clear)
             } else {
-                ForEach(visible) { server in
-                    let pinned = monitor.pins.contains(server.id)
-                    Section {
-                        NavigationLink(value: server.id) {
-                            ServerRow(server: server, online: server.isOnline(at: reference),
-                                      pinned: pinned, dashboard: data)
-                        }
-                        .navigationLinkIndicatorVisibility(.hidden)
-                        .listRowInsets(.horizontal, 16)
-                        .listRowInsets(.vertical, 0)
-                        .accessibilityIdentifier("server-" + server.id)
-                        .swipeActions(edge: .leading) { pinButton(server, pinned: pinned) }
-                        .contextMenu { pinButton(server, pinned: pinned) }
+                Section {
+                    ForEach(visible) { server in
+                        let pinned = monitor.pins.contains(server.id)
+                        serverLink(server, dashboard: data, online: server.isOnline(at: reference), pinned: pinned)
+                            .navigationLinkIndicatorVisibility(.hidden)
+                            .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+                            .listRowInsets(.horizontal, 16)
+                            .listRowInsets(.vertical, 0)
+                            .accessibilityIdentifier("server-" + server.id)
+                            .swipeActions(edge: .leading) { pinButton(server, pinned: pinned) }
+                            .accessibilityAction(named: pinned ? "取消置顶" : "置顶") { monitor.togglePin(server.id) }
                     }
                 }
             }
         }
-        .listSectionSpacing(12)
-        .contentMargins(.top, 10, for: .scrollContent)
-        .refreshable { await monitor.refresh() }
+        .listSectionSpacing(14)
+        .contentMargins(.top, 6, for: .scrollContent)
+        .onChange(of: data.servers.map(\.id), initial: true) {
+            priorities = data.priorities(at: reference)
+        }
+        .refreshable {
+            await monitor.refresh()
+            priorities = monitor.dashboard?.priorities(at: monitor.lastContact ?? .now)
+        }
+    }
+
+    @ViewBuilder
+    private func serverLink(_ server: Server, dashboard: Dashboard, online: Bool, pinned: Bool) -> some View {
+        let link = NavigationLink(value: server.id) {
+            ServerRow(server: server, online: online, pinned: pinned, dashboard: dashboard)
+        }
+        if online && server.hasLatencyHistory {
+            link.contextMenu {
+                Button("查看详情", systemImage: "chart.xyaxis.line") { path.append(server.id) }
+                pinButton(server, pinned: pinned)
+            } preview: {
+                LatencyPreview(server: server, dashboard: dashboard)
+            }
+        } else {
+            link.contextMenu { pinButton(server, pinned: pinned) }
+        }
     }
 
     private func matches(_ servers: [Server], at now: Date) -> [Server] {
@@ -188,14 +213,17 @@ struct Overview: View {
             case .group(let group): return server.group == group
             }
         }
-        return results.filter { monitor.pins.contains($0.id) } + results.filter { !monitor.pins.contains($0.id) }
+        let order = priorities ?? monitor.dashboard?.priorities(at: now) ?? [:]
+        let pins = monitor.pins
+        func rank(_ server: Server) -> Int { order[server.id] ?? (pins.contains(server.id) ? 2 : 3) }
+        return results.sorted { rank($0) < rank($1) }
     }
 
     private func pinButton(_ server: Server, pinned: Bool) -> some View {
         Button(pinned ? "取消置顶" : "置顶", systemImage: pinned ? "pin.slash" : "pin.fill") {
             monitor.togglePin(server.id)
         }
-        .tint(.orange)
+        .tint(.pulse)
     }
 
     private func filterMenu(_ dashboard: Dashboard) -> some View {
@@ -219,154 +247,6 @@ struct Overview: View {
         }
         .tint(filter == .all ? .primary : .pulse)
         .accessibilityIdentifier("filter")
-    }
-}
-
-private struct FleetSummary: View {
-    let online: Int
-    let offline: Int
-    let attention: Int
-    let traffic: Traffic
-    let contact: Date
-    let stale: Bool
-    let offlineSelected: Bool
-    let attentionSelected: Bool
-    let toggleOffline: () -> Void
-    let toggleAttention: () -> Void
-    @Environment(\.dynamicTypeSize) private var typeSize
-
-    private var total: Int { online + offline }
-
-    var body: some View {
-        let stacked = typeSize >= .xxLarge
-        VStack(spacing: 8) {
-            let layout = stacked ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(spacing: 20))
-            layout {
-                availability
-                let rates = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 12))
-                                                         : AnyLayout(HStackLayout(spacing: 14))
-                rates {
-                    throughput(.download)
-                    throughput(.upload)
-                }
-            }
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { status; Spacer(minLength: 0); timestamp }
-                VStack(alignment: .leading, spacing: 4) {
-                    status
-                    timestamp
-                }.frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(.vertical, 1)
-        }
-        .padding(.top, 6)
-    }
-
-    private var availability: some View {
-        ZStack {
-            let ratio = Double(online) / Double(total)
-            let gap = min(0.012, ratio * 0.28, (1 - ratio) * 0.28)
-            Circle()
-                .trim(from: gap, to: ratio - gap)
-                .stroke(AngularGradient(colors: [.cyan, .pulse, .indigo, .cyan], center: .center),
-                        style: StrokeStyle(lineWidth: 7, lineCap: .butt))
-                .rotationEffect(.degrees(-90))
-            Circle()
-                .trim(from: ratio + gap, to: 1 - gap)
-                .stroke(Color.red, lineWidth: 7)
-                .rotationEffect(.degrees(-90))
-            VStack(spacing: 0) {
-                HStack(alignment: .firstTextBaseline, spacing: 1) {
-                    LiveNumber(String(online)).font(.system(.title2, design: .rounded, weight: .bold))
-                    Text("/\(total)").font(.system(.footnote, design: .rounded, weight: .semibold)).foregroundStyle(.secondary)
-                }
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.55)
-                .padding(.horizontal, 6)
-                Text("在线").font(.caption).foregroundStyle(.secondary)
-            }
-            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        }
-        .frame(width: typeSize >= .xxLarge ? 100 : 68, height: typeSize >= .xxLarge ? 100 : 68)
-        .padding(4)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("共 \(total) 台，\(online) 台在线")
-    }
-
-    private func throughput(_ metric: Metric) -> some View {
-        let speed = Format.speed(traffic.rate(metric))
-        let trend = traffic.trend(metric)
-        return VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 4) {
-                Image(systemName: metric == .download ? "arrow.down.circle.fill" : "arrow.up.circle.fill")
-                    .foregroundStyle(metric.tint)
-                Text(metric == .download ? "下载" : "上传").foregroundStyle(.secondary)
-            }
-            .font(.subheadline.weight(.medium))
-            HStack(alignment: .firstTextBaseline, spacing: 3) {
-                Text(speed.value).font(.system(.title2, design: .rounded, weight: .semibold)).monospacedDigit()
-                Text(speed.unit).font(.footnote).foregroundStyle(.secondary)
-            }
-            .lineLimit(1)
-            .minimumScaleFactor(0.7)
-            MiniTrend(trend: trend, color: metric.tint)
-                .frame(height: 20)
-                .opacity(trend.points.count >= 2 ? 1 : 0)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .fixedSize(horizontal: false, vertical: true)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(metric == .download ? "合计下载" : "合计上传")
-        .accessibilityValue(speed.value + " " + speed.unit)
-    }
-
-    @ViewBuilder private var status: some View {
-        if stale || offline + attention == 0 {
-            Label(stale ? "上次同步" : "全部在线", systemImage: stale ? "clock" : "checkmark.circle.fill")
-                .foregroundStyle(stale ? Color.secondary : Color.ocean)
-                .font(.subheadline.weight(.medium))
-                .frame(minHeight: 40)
-        } else {
-            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
-                                                       : AnyLayout(HStackLayout(spacing: 16))
-            layout {
-                if offline > 0 {
-                    filterButton("\(offline) 台离线", icon: "minus.circle.fill", color: .alertRed,
-                                 selected: offlineSelected, action: toggleOffline)
-                        .accessibilityIdentifier("offlineFilter")
-                }
-                if attention > 0 {
-                    filterButton("\(attention) 台需关注", icon: "exclamationmark.triangle.fill", color: .amber,
-                                 selected: attentionSelected, action: toggleAttention)
-                        .accessibilityIdentifier("attentionFilter")
-                }
-            }
-        }
-    }
-
-    private func filterButton(_ title: String, icon: String, color: Color,
-                              selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                Image(systemName: selected ? "xmark.circle.fill" : icon)
-                Text(title)
-            }
-            .font(.subheadline.weight(.medium))
-            .foregroundStyle(selected ? Color.pulse : color)
-            .frame(minHeight: 44)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityHint(selected ? "显示全部服务器" : "筛选服务器")
-    }
-
-    private var timestamp: some View {
-        Text("更新于 \(contact.formatted(date: .omitted, time: .standard))")
-            .font(.footnote)
-            .monospacedDigit()
-            .foregroundStyle(.primary.opacity(0.65))
     }
 }
 #endif

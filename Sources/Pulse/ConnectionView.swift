@@ -58,7 +58,7 @@ struct ConnectionView: View {
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                         .padding(.top, 7)
-                    VStack(spacing: 20) {
+                    VStack(spacing: 14) {
                         VStack(spacing: 0) {
                             addressField.padding(.vertical, 6)
                             Divider().padding(.leading, 38)
@@ -66,6 +66,11 @@ struct ConnectionView: View {
                         }
                         .padding(.horizontal, 16)
                         .background(Color.surface, in: .rect(cornerRadius: 24))
+                        Text("公开面板只需填写域名。私有面板请使用面板提供的只读 App 口令。")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 12)
                         if let errorText { errorMessage(errorText) }
                         Button(action: submit) {
                             HStack(spacing: 10) {
@@ -153,7 +158,7 @@ struct ConnectionView: View {
     private var addressField: some View {
         HStack(spacing: 14) {
             Image(systemName: "globe").foregroundStyle(.secondary).frame(width: 24).accessibilityHidden(true)
-            TextField("面板地址", text: $address)
+            TextField("面板域名或 HTTPS 地址", text: $address)
                 .keyboardType(.URL)
                 .textContentType(.URL)
                 .textInputAutocapitalization(.never)

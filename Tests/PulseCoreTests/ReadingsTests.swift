@@ -111,10 +111,12 @@ private func decode<T: Decodable>(_ json: String, into: T.Type) throws -> T {
     }
     let sameTime = try cpu(Array(history.prefix(2)))
     #expect(sameTime.points.map(\.value) == [10, 46])
+    #expect(sameTime.points.map(\.segment) == [1, 1])
     #expect(sameTime.mean == 28)
     let extra = try cpu([history[0]])
     #expect(extra.points.last?.date == latest.lastUpdated)
     #expect(extra.points.count == 2)
+    #expect(extra.points.map(\.segment) == [1, 2])
     let older = try cpu(history)
     #expect(older.points.map(\.value) == [10, 20, 35])
     #expect(try cpu([]).points.isEmpty)
@@ -136,6 +138,38 @@ private func decode<T: Decodable>(_ json: String, into: T.Type) throws -> T {
     #expect(window.sample(at: 1)?.metrics.value(.ping(.ct)) == 75)
     #expect(window.maximum(for: .download) == 400)
     #expect(window.maximum(for: .upload) == 400)
+}
+
+@Test func newerHistoryDrivesReadoutAndMarkerTogether() throws {
+    let server = try decode(#"{"id":"a","last_updated":1700000000,"cpu":3,"net_in_speed":800}"#, into: Server.self)
+    let history = try decode("""
+    [{"timestamp":1700000000,"cpu":3,"net_in_speed":800},{"timestamp":1700000060,"net_in_speed":420}]
+    """, into: [Sample].self)
+    let window = HistoryWindow(history: history, server: server, period: .hour, fetched: history[1].date)
+    #expect(window.latest.value(.download) == 420)
+    #expect(window.latestDate == window.trends[.download]?.points.last?.date)
+    #expect(window.latest.value(.download) == window.trends[.download]?.points.last?.value)
+    #expect(window.latest.value(.cpu) == nil)
+    let empty = HistoryWindow(history: [], server: server, period: .hour, fetched: history[1].date)
+    #expect(empty.latestDate == server.lastUpdated)
+    #expect(empty.latest.value(.download) == 800)
+    #expect(empty.trends[.download]?.points.isEmpty == true)
+}
+
+@Test func priorityIsAStableSnapshotUntilRefreshed() throws {
+    var dashboard = try decode("""
+    {"servers":[{"id":"good","last_updated":1700000000,"cpu":37},
+                {"id":"high","last_updated":1700000000,"loss_ct":8},
+                {"id":"old","last_updated":1699999700,"cpu":99}]}
+    """, into: Dashboard.self)
+    let now = Date(timeIntervalSince1970: 1700000000)
+    let first = dashboard.priorities(at: now)
+    let report = try decode("""
+    {"serverId":"good","samples":[{"ts":1700000010,"data":{"cpu":94}}]}
+    """, into: Report.self)
+    dashboard.apply([report])
+    #expect(first == ["old": 0, "high": 1])
+    #expect(dashboard.priorities(at: now.addingTimeInterval(10))["good"] == 1)
 }
 
 @Test func attentionUsesOnlyReportedPressureAndLoss() throws {
@@ -181,6 +215,9 @@ private func decode<T: Decodable>(_ json: String, into: T.Type) throws -> T {
     #expect(traffic.trend(.download).points.count == 60)
     #expect(traffic.rate(.download) == 220)
     #expect(traffic.rate(.upload) == 6)
+    #expect(traffic.domain == now.addingTimeInterval(10.5)...now.addingTimeInterval(70.5))
+    traffic.record(snapshot, at: now.addingTimeInterval(105))
+    #expect(traffic.trend(.upload).points.first?.date == now.addingTimeInterval(45))
     traffic.record(snapshot, at: now.addingTimeInterval(190))
     #expect(traffic.trend(.upload).points.count == 1)
     traffic.record(snapshot, at: now.addingTimeInterval(300))

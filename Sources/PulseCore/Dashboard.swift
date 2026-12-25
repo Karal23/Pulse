@@ -103,6 +103,17 @@ package struct Dashboard: Decodable, Sendable {
         positions[id].map { servers[$0] }
     }
 
+    // Capture on entry or intentional refresh. Avoid moving rows beneath a
+    // finger when a background report crosses a threshold.
+    package func priorities(at date: Date) -> [String: Int] {
+        var result: [String: Int] = [:]
+        for server in servers {
+            if !server.isOnline(at: date) { result[server.id] = 0 }
+            else if server.metrics.needsAttention { result[server.id] = 1 }
+        }
+        return result
+    }
+
     package mutating func apply(_ reports: [Report]) {
         for report in reports {
             guard let index = positions[report.serverId] else { continue }

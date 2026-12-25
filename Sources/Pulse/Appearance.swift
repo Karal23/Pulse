@@ -48,16 +48,45 @@ extension Metric {
         case .loss: .amber
         }
     }
+
+    func traceColor(for trend: Trend) -> Color {
+        if case .loss = self, trend.peak?.value == 0 { return .secondary }
+        return tint
+    }
 }
 
 extension Server {
+    var hasLatencyHistory: Bool {
+        guard latency.count > 1 else { return false }
+        return metrics.activeProbes.contains { probe in latency.contains { $0.values[probe] != nil } }
+    }
+
+    var probesByLoss: [Probe] {
+        metrics.activeProbes.sorted { (metrics.value(.loss($0)) ?? 0) > (metrics.value(.loss($1)) ?? 0) }
+    }
+
     var location: String? {
         guard let region else { return nil }
         return Locale(identifier: "zh-Hans-CN").localizedString(forRegionCode: region) ?? region
     }
 
-    var subtitle: String {
-        [location, group == "Default" ? nil : group].compactMap { $0 }.joined(separator: " · ")
+    var subtitleParts: [String] { [location, group == "Default" ? nil : group].compactMap { $0 } }
+    var subtitle: String { subtitleParts.joined(separator: " · ") }
+}
+
+extension Measurements {
+    func alerts(in dashboard: Dashboard) -> [String] {
+        let resources = Metric.resources.compactMap { metric -> String? in
+            let number = value(metric)
+            guard metric.needsAttention(number) else { return nil }
+            return metric.title(in: dashboard) + " " + Format.percent(number, digits: 1)
+        }
+        let lines = activeProbes.compactMap { probe -> String? in
+            let number = value(.loss(probe))
+            guard Metric.loss(probe).needsAttention(number) else { return nil }
+            return dashboard.name(for: probe) + "丢包 " + Format.percent(number, digits: 1)
+        }
+        return resources + lines
     }
 }
 

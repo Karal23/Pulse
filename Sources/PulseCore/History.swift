@@ -18,11 +18,11 @@ package struct Trend: Sendable {
     package let mean: Double?
     package let peak: Point?
 
-    package init(samples: [Sample], metric: Metric) {
-        self.init(readings: samples.map { ($0.date, $0.metrics.value(metric)) })
+    package init(samples: [Sample], metric: Metric, liveDate: Date? = nil) {
+        self.init(readings: samples.map { ($0.date, $0.metrics.value(metric)) }, liveDate: liveDate)
     }
 
-    package init(readings: [(date: Date, value: Double?)]) {
+    package init(readings: [(date: Date, value: Double?)], liveDate: Date? = nil) {
         let steps = zip(readings, readings.dropFirst()).map { $1.date.timeIntervalSince($0.date) }.sorted()
         let interval = steps.isEmpty ? 0 : steps[steps.count / 2]
         var points: [Point] = []
@@ -34,7 +34,7 @@ package struct Trend: Sendable {
                 continue
             }
             // Never draw through missing samples or a long reporting interruption.
-            if let previous {
+            if let previous, sample.date != liveDate {
                 if sample.date.timeIntervalSince(previous) > max(180, interval * 3) { segment += 1 }
             } else {
                 segment += 1
@@ -93,29 +93,42 @@ package struct HistoryWindow: Sendable {
     package let domain: ClosedRange<Date>
     package let probes: [Probe]
     package let trends: [Metric: Trend]
+    package let latest: Measurements
+    package let latestDate: Date?
 
     package init(history: [Sample], server: Server, period: Period, fetched: Date) {
         let end = max(fetched, history.last?.date ?? fetched, server.lastUpdated ?? fetched)
         let range = end.addingTimeInterval(-period.seconds)...end
         var rows = history.filter { range.contains($0.date) }
         // Count a live report only once, keeping any extra fields stored at that time.
+        var liveDate: Date?
         if let last = rows.last, let date = server.lastUpdated, date >= last.date {
             var metrics = server.metrics
             if date == last.date {
                 metrics = rows.removeLast().metrics
                 metrics.merge(server.metrics)
+            } else {
+                // An instantaneous report isn't another interval average.
+                // Keep it as a dot instead of a spurious near-vertical spike.
+                liveDate = date
             }
             rows.append(Sample(date: date, metrics: metrics))
         }
         domain = range
         samples = rows
+        // The history request can finish with a newer observation than the
+        // dashboard. Its last row supplies both the readout and end marker.
+        latest = rows.last?.metrics ?? server.metrics
+        latestDate = rows.last?.date ?? server.lastUpdated
         var available = Set(server.metrics.activeProbes)
         for row in rows { available.formUnion(row.metrics.activeProbes) }
         let probes = Probe.allCases.filter(available.contains)
         self.probes = probes
-        let metrics = Metric.resources + [.download, .upload]
+        let metrics = Metric.resources + [.upload, .download]
             + probes.flatMap { [Metric.ping($0), .loss($0)] }
-        trends = Dictionary(uniqueKeysWithValues: metrics.map { ($0, Trend(samples: rows, metric: $0)) })
+        trends = Dictionary(uniqueKeysWithValues: metrics.map {
+            ($0, Trend(samples: rows, metric: $0, liveDate: liveDate))
+        })
     }
 
     package func maximum(for metric: Metric) -> Double {

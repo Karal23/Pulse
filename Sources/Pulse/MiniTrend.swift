@@ -11,6 +11,8 @@ struct MiniTrend: View {
     var scale: ClosedRange<Double>?
     var cursor: Date?
     var grid = false
+    var markLatest = true
+    var flipped = false
 
     var body: some View {
         Canvas { context, size in
@@ -19,16 +21,16 @@ struct MiniTrend: View {
             let duration = max(0.001, time.upperBound.timeIntervalSince(time.lowerBound))
             let bounds = scale ?? 0...max(1, trend.peak?.value ?? 1)
             let range = max(0.001, bounds.upperBound - bounds.lowerBound)
-            let margin: CGFloat = grid ? 4 : 2.5
+            let margin: CGFloat = 4
             let height = size.height - margin * 2
-            let bottom = size.height - margin
+            let bottom = flipped ? margin : size.height - margin
             func x(_ date: Date) -> CGFloat {
                 let offset = date.timeIntervalSince(time.lowerBound) / duration
                 return margin + CGFloat(offset) * (size.width - margin * 2)
             }
             func position(_ point: Trend.Point) -> CGPoint {
                 let fraction = (point.value - bounds.lowerBound) / range
-                return CGPoint(x: x(point.date), y: bottom - CGFloat(fraction) * height)
+                return CGPoint(x: x(point.date), y: bottom + (flipped ? 1 : -1) * CGFloat(fraction) * height)
             }
             if grid {
                 var ticks = Path()
@@ -42,7 +44,7 @@ struct MiniTrend: View {
             }
             let fill = GraphicsContext.Shading.linearGradient(
                 Gradient(colors: [color.opacity(0.34), color.opacity(0.035)]),
-                startPoint: CGPoint(x: 0, y: margin), endPoint: CGPoint(x: 0, y: bottom)
+                startPoint: CGPoint(x: 0, y: size.height - bottom), endPoint: CGPoint(x: 0, y: bottom)
             )
             func dot(_ point: CGPoint, radius: CGFloat) -> Path {
                 Path(ellipseIn: CGRect(x: point.x - radius, y: point.y - radius,
@@ -87,8 +89,8 @@ struct MiniTrend: View {
                     context.fill(dot(position(point), radius: 5), with: .color(.surface))
                     context.fill(dot(position(point), radius: 3.5), with: .color(color))
                 }
-            } else {
-                context.fill(dot(position(last), radius: grid ? 3 : 2), with: .color(color))
+            } else if markLatest {
+                context.fill(dot(position(last), radius: 3), with: .color(color))
             }
         }
         .accessibilityHidden(true)

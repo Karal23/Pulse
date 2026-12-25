@@ -27,7 +27,13 @@ package struct Traffic: Sendable {
             }
         }
         entries.append(entry)
+        entries.removeAll { date.timeIntervalSince($0.date) > 60 }
         if entries.count > 60 { entries.removeFirst() }
+    }
+
+    package var domain: ClosedRange<Date>? {
+        guard let end = entries.last?.date else { return nil }
+        return end.addingTimeInterval(-60)...end
     }
 
     package func trend(_ metric: Metric) -> Trend {

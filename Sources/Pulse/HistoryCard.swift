@@ -5,172 +5,124 @@ import PulseCore
 
 struct HistoryCard: View {
     let dashboard: Dashboard
-    let server: Server
-    @Binding var period: Period
-    @Binding var metric: Metric
-    @State private var selected: Date?
+    let period: Period
+    let metric: Metric
+    let trend: Trend
     let window: HistoryWindow
-    let loaded: Bool
-    let issue: String?
-    let privateAccess: Bool
-    let retry: () -> Void
+    let cursor: Date?
+    let opening: Bool
+    let inspect: (Double) -> Void
+    let jump: (Date) -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.verticalSizeClass) private var heightClass
 
     private var wide: Bool { heightClass == .compact && typeSize < .xxLarge }
 
+    private struct Reading {
+        let point: Trend.Point
+        let metric: Metric
+        var label: Text { Text(point.date, format: .dateTime.month().day().hour().minute().second()) }
+        var spokenValue: String { Format.metric(metric, point.value) }
+    }
+
     var body: some View {
-        let trend = window.trends[metric] ?? Trend(readings: [])
-        let inspected = selected.flatMap(trend.closest)
-        Group {
-            if wide {
-                HStack(spacing: 26) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        reading(inspected)
-                        statistics(trend)
-                    }
-                    .frame(width: 196)
-                    VStack(spacing: 12) {
-                        periodPicker
-                        graph(trend, inspected: inspected)
-                    }
-                }
-            } else {
-                VStack(alignment: .leading, spacing: 16) {
-                    periodPicker
-                    reading(inspected)
-                    graph(trend, inspected: inspected)
-                    statistics(trend)
-                }
-            }
+        let layout = wide ? AnyLayout(HStackLayout(spacing: 18)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+        return layout {
+            if !wide { timeline }
+            summary.frame(width: wide ? 142 : nil, alignment: .leading)
+            if wide { timeline }
         }
-        .padding(.vertical, wide ? 4 : 10)
-        .onChange(of: metric) { selected = nil }
-        .onChange(of: period) { selected = nil }
+        .padding(.top, 6)
     }
 
-    private var periodPicker: some View {
-        PeriodPicker(period: $period, privateAccess: privateAccess)
-    }
-
-    private func reading(_ inspected: Trend.Point?) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            metricPicker
-            let value = inspected?.value ?? server.metrics.value(metric)
-            let stacked = wide || typeSize >= .xxLarge
-            let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
-                                 : AnyLayout(HStackLayout(alignment: .firstTextBaseline))
-            layout {
-                Text(Format.metric(metric, value))
-                    .font(.system(.largeTitle, design: .rounded, weight: .bold))
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.65)
-                    .accessibilityIdentifier("chartValue")
-                if !stacked { Spacer(minLength: 0) }
-                if let inspected {
-                    Text(inspected.date, format: .dateTime.month().day().hour().minute())
-                        .monospacedDigit()
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .accessibilityIdentifier("sampleTime")
-                } else {
-                    Text("最近上报").font(.footnote).foregroundStyle(.secondary)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    @ViewBuilder private func graph(_ trend: Trend, inspected: Trend.Point?) -> some View {
-        if let issue {
-            VStack(spacing: 12) {
-                Text(issue).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                Button("重试", action: retry).buttonStyle(.bordered)
-            }
-            .frame(maxWidth: .infinity, minHeight: 170)
-        } else if loaded, !trend.points.isEmpty {
-            plot(trend, inspected: inspected, end: window.domain.upperBound)
-        } else if loaded {
-            Text("该时段没有采样数据").foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, minHeight: 170)
+    @ViewBuilder private var summary: some View {
+        if let first = trend.points.first, trend.points.allSatisfy({ $0.value == first.value }) {
+            let count = trend.points.count
+            let value = Format.metric(metric, first.value)
+            Text(count == 1 ? "1 个采样点，数值为 \(value)" : "\(count) 个采样点均为 \(value)")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .padding(.vertical, 6)
         } else {
-            ProgressView().frame(maxWidth: .infinity, minHeight: 170)
+            statistics
         }
     }
 
-    @ViewBuilder private func statistics(_ trend: Trend) -> some View {
-        let ready = issue == nil && !trend.points.isEmpty
-        Divider().opacity(ready ? 1 : 0)
-        let layout = wide || typeSize >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading))
-                                                  : AnyLayout(HStackLayout(spacing: 12))
-        layout {
-            summary("平均", trend.mean)
-            summary("峰值", trend.peak?.value)
-        }
-        .opacity(ready ? 1 : 0)
-        .accessibilityHidden(!ready)
-    }
-
-    private func summary(_ name: String, _ value: Double?) -> some View {
-        HStack(spacing: 6) {
-            Text(name).foregroundStyle(.secondary)
-            Text(Format.metric(metric, value)).fontWeight(.medium).monospacedDigit()
-        }
-        .font(.subheadline)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
-    }
-
-    private var metricPicker: some View {
-        Menu {
-            Picker("指标", selection: $metric) {
-                ForEach([Metric.cpu, .memory, .disk, .download, .upload], id: \.self) { metric in
-                    Text(metric.title(in: dashboard)).tag(metric)
-                }
-                ForEach(window.probes, id: \.self) { probe in
-                    Text(Metric.ping(probe).title(in: dashboard)).tag(Metric.ping(probe))
-                    Text(Metric.loss(probe).title(in: dashboard)).tag(Metric.loss(probe))
-                }
-            }
-        } label: {
+    private var statistics: some View {
+        let layout = wide || typeSize >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                                          : AnyLayout(HStackLayout(spacing: 8))
+        return layout {
             HStack(spacing: 5) {
-                Text(metric.title(in: dashboard))
-                    .font(.headline)
-                Image(systemName: "chevron.down.circle.fill").font(.subheadline).symbolRenderingMode(.hierarchical)
+                Text("平均").foregroundStyle(.secondary)
+                Text(Format.metric(metric, trend.mean)).fontWeight(.medium)
             }
-            .foregroundStyle(metric.tint)
-            .frame(minHeight: 44)
+            .accessibilityElement(children: .combine)
+            if !wide && typeSize < .xxLarge { Spacer(minLength: 0) }
+            if let peak = trend.peak {
+                Button {
+                    jump(peak.date)
+                } label: {
+                    let label = HStack(spacing: 4) {
+                        Image(systemName: "scope")
+                        Text("峰值")
+                        Text(Format.metric(metric, peak.value)).fontWeight(.semibold)
+                    }
+                    let time = Text(peak.date, format: period == .week || period == .day ?
+                                    .dateTime.month().day().hour().minute() : .dateTime.hour().minute())
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 6) { label; time }.fixedSize()
+                        VStack(alignment: .leading, spacing: 3) { label; time }
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Color.pulse)
+                .accessibilityHint("在所有曲线上定位峰值时刻")
+                .accessibilityIdentifier("peak-" + metric.title(in: dashboard))
+            }
         }
-        .accessibilityIdentifier("chartMetric")
+        .font(.footnote)
+        .monospacedDigit()
+        .minimumScaleFactor(0.8)
     }
 
-    private func plot(_ trend: Trend, inspected: Trend.Point?, end: Date) -> some View {
-        let color = metric.tint
+    @ViewBuilder private var timeline: some View {
+        if opening {
+            let scale = TrendScale(metric: metric, peak: trend.peak?.value ?? 0)
+            MiniTrend(trend: trend, color: metric.traceColor(for: trend), timeRange: window.domain,
+                      scale: 0...scale.maximum, cursor: cursor, markLatest: window.latest.value(metric) != nil)
+                .padding(.leading, -4)
+                .padding(.trailing, typeSize >= .xxLarge ? 80 : 60)
+                .padding(.top, -4)
+                .padding(.bottom, typeSize >= .xxLarge ? 26 : 18)
+                .frame(height: wide ? 120 : 160)
+        } else {
+            plot
+        }
+    }
+
+    private var plot: some View {
+        let color = metric.traceColor(for: trend)
         let scale = TrendScale(metric: metric, peak: trend.peak?.value ?? 0)
-        let domain = end.addingTimeInterval(-period.seconds)...end
+        let domain = window.domain
+        let end = domain.upperBound
+        let readings = trend.points.map { Reading(point: $0, metric: metric) }
         return Chart {
-            ForEach(trend.points) { point in
-                AreaMark(x: .value("时间", point.date), yStart: .value("基线", 0),
-                         yEnd: .value("数值", point.value), series: .value("段", point.segment))
-                    .foregroundStyle(LinearGradient(colors: [color.opacity(0.28), color.opacity(0.02)],
-                                                    startPoint: .top, endPoint: .bottom))
-                    .accessibilityHidden(true)
-                LineMark(x: .value("时间", point.date), y: .value("数值", point.value),
-                         series: .value("段", point.segment))
-                    .lineStyle(StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
-                    .foregroundStyle(color)
-                    .accessibilityLabel(Text(point.date, format: .dateTime.month().day().hour().minute().second()))
-                    .accessibilityValue(Format.metric(metric, point.value))
-            }
-            if let inspected {
-                RuleMark(x: .value("时间", inspected.date)).foregroundStyle(.secondary)
-                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                    .accessibilityHidden(true)
-            }
-            if let marker = inspected ?? trend.points.last {
+            AreaPlot(readings, x: .value("时间", \.point.date), y: .value("数值", \.point.value),
+                     series: .value("段", \.point.segment), stacking: .unstacked)
+                .foregroundStyle(LinearGradient(colors: [color.opacity(0.28), color.opacity(0.02)],
+                                                startPoint: .top, endPoint: .bottom))
+                .accessibilityHidden(true)
+            LinePlot(readings, x: .value("时间", \.point.date), y: .value("数值", \.point.value),
+                     series: .value("段", \.point.segment))
+                .accessibilityLabel(\.label)
+                .accessibilityValue(\.spokenValue)
+                .lineStyle(StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
+                .foregroundStyle(color)
+            if let marker = trend.points.last, marker.date == window.latestDate {
                 PointMark(x: .value("时间", marker.date), y: .value("数值", marker.value))
-                    .symbolSize(inspected == nil ? 36 : 72)
+                    .symbolSize(34)
                     .foregroundStyle(color)
                     .accessibilityHidden(true)
             }
@@ -183,21 +135,68 @@ struct HistoryCard: View {
                 AxisValueLabel {
                     if let value = axis.as(Double.self) {
                         Text(Format.decimal(value / scale.divisor, digits: 2) + scale.unit).font(.caption2)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.72)
+                            .frame(width: typeSize >= .xxLarge ? 76 : 56, alignment: .leading)
+                            .padding(.leading, 4)
                     }
                 }
             }
         }
         .chartXAxis {
-            AxisMarks(values: tickDates(endingAt: end)) { _ in
-                AxisValueLabel(format: period == .week ? .dateTime.month(.twoDigits).day(.twoDigits) :
-                                .dateTime.hour().minute())
+            AxisMarks(values: tickDates(endingAt: end)) { axis in
+                AxisTick(length: 4)
+                AxisValueLabel(anchor: .top) {
+                    if let date = axis.as(Date.self) {
+                        Text(date, format: period == .week ? .dateTime.month(.twoDigits).day(.twoDigits) :
+                                         .dateTime.hour().minute())
+                            .font(.caption2).monospacedDigit()
+                    }
+                }
             }
         }
-        .chartXSelection(value: $selected)
+        .chartOverlay { proxy in
+            GeometryReader { geometry in
+                if let plot = proxy.plotFrame {
+                    let frame = geometry[plot]
+                    // Dragging moves only the overlay. Rebuilding the chart's
+                    // marks per event can put its selection behind the labels.
+                    if let cursor, let x = proxy.position(forX: cursor) {
+                        let column = frame.minX + x
+                        let value = trend.points.first(where: { $0.date == cursor })?.value
+                        let ordinate = value.flatMap { proxy.position(forY: $0) }
+                        Canvas { context, _ in
+                            var line = Path()
+                            line.move(to: CGPoint(x: column, y: frame.minY))
+                            line.addLine(to: CGPoint(x: column, y: frame.maxY))
+                            context.stroke(line, with: .color(.pulse), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                            if let ordinate {
+                                let dot = CGRect(x: column - 5, y: frame.minY + ordinate - 5, width: 10, height: 10)
+                                context.fill(Path(ellipseIn: dot.insetBy(dx: -2, dy: -2)), with: .color(.surface))
+                                context.fill(Path(ellipseIn: dot), with: .color(color))
+                            }
+                        }
+                        .accessibilityHidden(true)
+                    }
+                    Rectangle().fill(.clear)
+                        .contentShape(.rect)
+                        .onTapGesture { location in
+                            if frame.contains(location) {
+                                inspect((location.x - frame.minX) / max(1, frame.width))
+                            }
+                        }
+                        .gesture(ScrubGesture { x in
+                            inspect((x - frame.minX) / max(1, frame.width))
+                        })
+                }
+            }
+        }
         .chartLegend(.hidden)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        .frame(height: 170)
+        .frame(height: wide ? 120 : 160)
         .accessibilityLabel(metric.title(in: dashboard) + "趋势")
+        .accessibilityHint("点按或横拖以同步查看各项读数")
     }
 
     private func tickDates(endingAt end: Date) -> [Date] {
@@ -218,15 +217,21 @@ struct HistoryCard: View {
 struct PeriodPicker: View {
     @Binding var period: Period
     let privateAccess: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        Picker("时间范围", selection: $period) {
+        let picker = Picker("时间范围", selection: $period) {
             ForEach(Period.allCases.filter { privateAccess || $0 != .week }, id: \.self) { range in
                 Text(range.label).tag(range)
             }
         }
-        .pickerStyle(.segmented)
         .accessibilityIdentifier("period")
+        if typeSize.isAccessibilitySize {
+            picker.pickerStyle(.menu)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        } else {
+            picker.pickerStyle(.segmented)
+        }
     }
 }
 #endif

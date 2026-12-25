@@ -39,6 +39,10 @@ private final class Stub: URLProtocol {
     override func stopLoading() {}
     override func startLoading() {
         let url = request.url!
+        if url.host == "disconnected.test" {
+            client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+            return
+        }
         let status: Int
         var body = ""
         if let code = Int(url.host!.split(separator: ".").first!) {
@@ -85,4 +89,9 @@ private func stubClient() -> PanelClient {
         let panel = try Panel(address: "\(code).test")
         await #expect(throws: expected) { try await client.dashboard(panel) }
     }
+}
+
+@Test func reportsMissingConnectivityWithoutAnHTTPResponse() async throws {
+    let panel = try Panel(address: "disconnected.test")
+    await #expect(throws: PanelError.network) { try await stubClient().dashboard(panel) }
 }

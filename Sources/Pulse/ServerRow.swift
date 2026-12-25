@@ -12,40 +12,26 @@ struct ServerRow: View {
 
     private var flagged: Bool { online && server.metrics.needsAttention }
     private var probes: [Probe] { server.metrics.activeProbes }
-    private var large: Bool { typeSize >= .xxLarge }
+    private var stacked: Bool { typeSize >= .xxLarge }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             header
+            if flagged {
+                Text(server.metrics.alerts(in: dashboard).joined(separator: typeSize.isAccessibilitySize ? "\n" : " · "))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.amber)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if typeSize.isAccessibilitySize { subtitle }
             if online {
-                let layout = large ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 16))
-                layout {
-                    ForEach(Metric.resources, id: \.self) { resource($0) }
-                }
-                let rates = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
-                                                        : AnyLayout(HStackLayout(spacing: 16))
-                rates {
-                    rate(.download)
-                    rate(.upload)
-                }
-                if !probes.isEmpty {
-                    Divider()
-                    lines
-                }
+                measurements
+                if !probes.isEmpty { lines.padding(.top, 4) }
             } else {
-                HStack {
-                    Text("离线").foregroundStyle(Color.alertRed).fontWeight(.semibold)
-                    Spacer()
-                    if let last = server.lastUpdated {
-                        Text("\(Text(last, style: .relative))前上报").foregroundStyle(.secondary)
-                    } else {
-                        Text("从未上报").foregroundStyle(.secondary)
-                    }
-                }
-                .font(.subheadline)
+                offline
             }
         }
-        .padding(.vertical, 15)
+        .padding(.vertical, 14)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel([server.name, pinned ? "置顶" : "", online ? "在线" : "离线",
                              flagged ? "需关注" : "", server.subtitle].filter { !$0.isEmpty }.joined(separator: "，"))
@@ -53,67 +39,110 @@ struct ServerRow: View {
     }
 
     private var header: some View {
-        HStack(spacing: 8) {
+        HStack(alignment: typeSize.isAccessibilitySize ? .firstTextBaseline : .center, spacing: 8) {
             Image(systemName: !online ? "minus.circle.fill" : flagged ? "exclamationmark.triangle.fill" : "circle.fill")
-                .font(online && !flagged ? .system(size: 10) : .footnote.bold())
+                .font(online && !flagged ? .system(size: 9) : .footnote.bold())
                 .foregroundStyle(!online ? Color.alertRed : flagged ? Color.amber : Color.ocean)
-                .accessibilityHidden(true)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 10) {
-                    name.fixedSize(horizontal: true, vertical: false)
-                    Spacer(minLength: 0)
-                    subtitle.fixedSize(horizontal: true, vertical: false)
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    name
-                    subtitle
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+            if typeSize.isAccessibilitySize {
+                name.frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                headerText
             }
             Image(systemName: "chevron.forward").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
         }
     }
 
+    private var headerText: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                name.fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 0)
+                subtitle.fixedSize(horizontal: true, vertical: false)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                name
+                subtitle
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
     private var name: some View {
         HStack(spacing: 6) {
-            Text(server.name).font(.headline).lineLimit(2)
-            if pinned { Image(systemName: "pin.fill").font(.caption).foregroundStyle(.orange) }
+            Text(server.name).font(.headline).lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+            if pinned { Image(systemName: "pin.fill").font(.caption).foregroundStyle(Color.pulse) }
         }
     }
 
     @ViewBuilder private var subtitle: some View {
         if !server.subtitle.isEmpty {
-            Text(server.subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+            Text(server.subtitleParts.joined(separator: typeSize.isAccessibilitySize ? "\n" : " · "))
+                .font(.subheadline).foregroundStyle(.secondary)
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
         }
+    }
+
+    private var offline: some View {
+        HStack {
+            Text("离线").foregroundStyle(Color.alertRed).fontWeight(.semibold)
+            Spacer()
+            if let last = server.lastUpdated {
+                Text("\(Text(last, style: .relative))前上报").foregroundStyle(.secondary)
+            } else {
+                Text("从未上报").foregroundStyle(.secondary)
+            }
+        }
+        .font(.subheadline)
+    }
+
+    private var measurements: some View {
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+                             : AnyLayout(HStackLayout(spacing: 16))
+        let resources = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8))
+                                                     : AnyLayout(HStackLayout(spacing: 14))
+        return layout {
+            resources {
+                ForEach(Metric.resources, id: \.self) { resource($0) }
+            }
+            if !stacked { Divider() }
+            VStack(alignment: .leading, spacing: 5) {
+                rate(.upload)
+                rate(.download)
+            }
+            .frame(width: stacked ? nil : 109, alignment: .leading)
+        }
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func resource(_ metric: Metric) -> some View {
         let value = server.metrics.value(metric)
         let high = metric.needsAttention(value)
         let tint = high ? Color.amber : metric.tint
-        return VStack(spacing: 6) {
-            HStack(spacing: 3) {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(HStackLayout(spacing: 6))
+                                                   : AnyLayout(VStackLayout(alignment: .leading, spacing: 1))
+        return VStack(alignment: .leading, spacing: 5) {
+            layout {
                 Text(metric.title(in: dashboard)).foregroundStyle(.secondary).font(.footnote)
-                Spacer(minLength: 0)
+                if typeSize.isAccessibilitySize { Spacer() }
                 LiveNumber(Format.percent(value))
-                    .font(.system(.subheadline, design: .rounded, weight: .semibold))
+                    .font(.system(.body, design: .rounded, weight: .semibold))
                     .foregroundStyle(high ? Color.amber : Color.primary)
             }
             .lineLimit(1)
-            .minimumScaleFactor(0.85)
+            .minimumScaleFactor(0.8)
             GeometryReader { proxy in
                 if let value {
                     Capsule().fill(tint.opacity(0.13))
                     Capsule().fill(tint)
                         .frame(width: proxy.size.width * min(1, value / 100))
-                        .animation(reduceMotion ? nil : .smooth(duration: 0.36), value: value)
+                        .animation(reduceMotion ? nil : .smooth(duration: 0.32), value: value)
                 } else {
                     Capsule().fill(.quaternary)
                 }
             }
             .frame(height: 4)
         }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func rate(_ metric: Metric) -> some View {
@@ -125,50 +154,31 @@ struct ServerRow: View {
             Text(rate.unit).font(.footnote).foregroundStyle(.secondary)
         }
         .lineLimit(1)
-        .minimumScaleFactor(0.8)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .minimumScaleFactor(0.82)
     }
 
     private var lines: some View {
-        let columns = min(probes.count, large ? 1 : 3)
-        return VStack(alignment: .leading, spacing: 10) {
+        let columns = min(probes.count, stacked ? 1 : 2)
+        let ordered = server.probesByLoss
+        return VStack(alignment: .leading, spacing: 6) {
             ForEach(Array(stride(from: 0, to: probes.count, by: columns)), id: \.self) { start in
-                HStack(alignment: .top, spacing: 16) {
-                    ForEach(probes[start..<min(start + columns, probes.count)], id: \.self) { probe in
-                        line(probe)
+                HStack(alignment: .top, spacing: 12) {
+                    ForEach(ordered[start..<min(start + columns, ordered.count)], id: \.self) { probe in
+                        let loss = server.metrics.value(.loss(probe)) ?? 0
+                        let label = Text(dashboard.name(for: probe)).foregroundStyle(.primary.opacity(0.67))
+                        let delay = Text(loss >= 100 ? "全丢包" : Format.metric(.ping(probe), server.metrics.value(.ping(probe))))
+                            .monospacedDigit().fontWeight(.medium)
+                            .foregroundStyle(loss > 0 ? Color.amber : Color.primary)
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 5) { label.fixedSize(); delay.fixedSize() }
+                            VStack(alignment: .leading, spacing: 2) { label; delay }
+                        }
+                        .font(.footnote)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
             }
         }
-    }
-
-    private func line(_ probe: Probe) -> some View {
-        let loss = server.metrics.value(.loss(probe))
-        let losing = Metric.loss(probe).needsAttention(loss)
-        let delay = server.metrics.value(.ping(probe))
-        let color = losing ? Color.amber : .ocean
-        let trace = Trend(readings: server.latency.map { ($0.date, $0.values[probe]) })
-        return VStack(alignment: .leading, spacing: 3) {
-            Text(dashboard.name(for: probe)).font(.caption).foregroundStyle(.primary.opacity(0.67))
-                .lineLimit(2).minimumScaleFactor(0.9)
-            HStack(spacing: 6) {
-                LiveNumber(delay.map { Format.decimal($0, digits: 0) + " ms" } ?? "—")
-                    .font(.system(.footnote, design: .rounded, weight: .medium))
-                    .fixedSize()
-                if let low = trace.points.map(\.value).min(), let high = trace.peak?.value,
-                   trace.points.count > 1 {
-                    let padding = max(1, (10 - (high - low)) / 2)
-                    MiniTrend(trend: trace, color: color, scale: max(0, low - padding)...(high + padding))
-                        .frame(height: large ? 30 : 20)
-                }
-            }
-            if losing {
-                Text("丢包 \(Format.percent(loss, digits: 1))")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Color.amber)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var spokenValue: String {
