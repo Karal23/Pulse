@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="sky" x1="0.1" y1="0" x2="0.92" y2="1">
+      <stop stop-color="#43DFFF"/>
+      <stop offset=".44" stop-color="#1283FF"/>
+      <stop offset=".78" stop-color="#344CF5"/>
+      <stop offset="1" stop-color="#4624BF"/>
+    </linearGradient>
+    <linearGradient id="light" x1=".25" y1=".1" x2=".8" y2=".95">
+      <stop stop-color="#C5FFFF"/><stop offset=".57" stop-color="#FFFFFF"/><stop offset="1" stop-color="#F5F8FF"/>
+    </linearGradient>
+    <linearGradient id="bottom" x1=".1" y1=".05" x2=".65" y2=".8">
+      <stop stop-color="#00FEEB"/><stop offset="1" stop-color="#40B4FF" stop-opacity="0"/>
+    </linearGradient>
+    <path id="pulse" d="M145 551 H220 C323 551 314 239 408 239 C515 239 497 786 607 786 C696 786 682 478 791 478 H879"/>
+  </defs>
+  <path fill="url(#sky)" d="M0 0H1024V1024H0Z"/>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M-75 596 H139 C278 596 285 452 393 452 C530 452 495 901 668 901 C826 901 758 519 967 519 H1100" stroke="url(#bottom)" stroke-width="100" opacity=".52"/>
+    <path d="M-75 555 H113 C252 555 231 172 390 172 C544 172 471 648 650 648 C775 648 733 465 921 465 H1100" stroke="#B9ECFF" stroke-width="100" opacity=".18"/>
+    <use href="#pulse" xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="#pulse" stroke="#2236A5" stroke-width="103" opacity=".18" transform="translate(0 21)"/>
+    <use href="#pulse" xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="#pulse" stroke="url(#light)" stroke-width="100"/>
+  </g>
+</svg>

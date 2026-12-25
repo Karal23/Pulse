@@ -1,0 +1,137 @@
+import Foundation
+
+package enum Period: Int, CaseIterable, Sendable {
+    case hour = 1, sixHours = 6, day = 24, week = 168
+    package var seconds: TimeInterval { TimeInterval(rawValue) * 3600 }
+    package var label: String { self == .week ? "7 天" : "\(rawValue) 小时" }
+}
+
+package struct Trend: Sendable {
+    package struct Point: Identifiable, Sendable {
+        package var id: Date { date }
+        package let date: Date
+        package let value: Double
+        package let segment: Int
+    }
+
+    package let points: [Point]
+    package let mean: Double?
+    package let peak: Point?
+
+    package init(samples: [Sample], metric: Metric) {
+        self.init(readings: samples.map { ($0.date, $0.metrics.value(metric)) })
+    }
+
+    package init(readings: [(date: Date, value: Double?)]) {
+        let steps = zip(readings, readings.dropFirst()).map { $1.date.timeIntervalSince($0.date) }.sorted()
+        let interval = steps.isEmpty ? 0 : steps[steps.count / 2]
+        var points: [Point] = []
+        var segment = 0
+        var previous: Date?
+        for sample in readings {
+            guard let value = sample.value else {
+                previous = nil
+                continue
+            }
+            // Never draw through missing samples or a long reporting interruption.
+            if let previous {
+                if sample.date.timeIntervalSince(previous) > max(180, interval * 3) { segment += 1 }
+            } else {
+                segment += 1
+            }
+            points.append(Point(date: sample.date, value: value, segment: segment))
+            previous = sample.date
+        }
+        self.points = points
+        mean = points.isEmpty ? nil : points.reduce(0) { $0 + $1.value } / Double(points.count)
+        peak = points.max { $0.value < $1.value }
+    }
+
+    package func closest(to date: Date) -> Point? {
+        points.min { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) }
+    }
+}
+
+// Keep the zero baseline. Expand small signals without losing the context of
+// bounded storage gauges or introducing fractional byte labels.
+package struct TrendScale: Sendable {
+    package let maximum: Double
+    package let ticks: [Double]
+    package let divisor: Double
+    package let unit: String
+
+    package init(metric: Metric, peak: Double) {
+        let units = ["B/s", "KB/s", "MB/s", "GB/s", "TB/s"]
+        var index = 0
+        var scale = 1.0
+        if metric.isSpeed {
+            while index < units.count - 1, peak >= scale * 1024 {
+                index += 1
+                scale *= 1024
+            }
+        }
+        divisor = scale
+        unit = metric.isSpeed ? " " + units[index] : (metric.isPercentage ? "%" : " ms")
+        let height: Double
+        if metric == .memory || metric == .disk || (metric.isPercentage && peak >= 50) {
+            height = 100
+        } else {
+            let value = max(peak / scale, metric.isSpeed && index == 0 ? 4 : 1)
+            let base = pow(10, floor(log10(value)))
+            let multiplier = [1.0, 2, 4, 5, 8, 10].first(where: { $0 * base >= value }) ?? 10
+            height = base * multiplier * scale
+        }
+        maximum = height
+        ticks = (0...4).map { height * Double($0) / 4 }
+    }
+}
+
+// All small charts use the same timeline. A cursor selects one report, even
+// when a particular measurement is missing from that report.
+package struct HistoryWindow: Sendable {
+    package let samples: [Sample]
+    package let domain: ClosedRange<Date>
+    package let probes: [Probe]
+    package let trends: [Metric: Trend]
+
+    package init(history: [Sample], server: Server, period: Period, fetched: Date) {
+        let end = max(fetched, history.last?.date ?? fetched, server.lastUpdated ?? fetched)
+        let range = end.addingTimeInterval(-period.seconds)...end
+        var rows = history.filter { range.contains($0.date) }
+        // Count a live report only once, keeping any extra fields stored at that time.
+        if let last = rows.last, let date = server.lastUpdated, date >= last.date {
+            var metrics = server.metrics
+            if date == last.date {
+                metrics = rows.removeLast().metrics
+                metrics.merge(server.metrics)
+            }
+            rows.append(Sample(date: date, metrics: metrics))
+        }
+        domain = range
+        samples = rows
+        var available = Set(server.metrics.activeProbes)
+        for row in rows { available.formUnion(row.metrics.activeProbes) }
+        let probes = Probe.allCases.filter(available.contains)
+        self.probes = probes
+        let metrics = Metric.resources + [.download, .upload]
+            + probes.flatMap { [Metric.ping($0), .loss($0)] }
+        trends = Dictionary(uniqueKeysWithValues: metrics.map { ($0, Trend(samples: rows, metric: $0)) })
+    }
+
+    package func maximum(for metric: Metric) -> Double {
+        let metrics: [Metric]
+        switch metric {
+        case .cpu, .memory, .disk: return 100
+        case .download, .upload: metrics = [.download, .upload]
+        case .ping: metrics = probes.map(Metric.ping)
+        case .loss: metrics = probes.map(Metric.loss)
+        }
+        return max(1, metrics.compactMap { trends[$0]?.peak?.value }.max() ?? 0)
+    }
+
+    package func sample(at fraction: Double) -> Sample? {
+        let span = domain.upperBound.timeIntervalSince(domain.lowerBound)
+        let time = domain.lowerBound.addingTimeInterval(min(max(fraction, 0), 1) * span)
+        return samples.min { abs($0.date.timeIntervalSince(time)) < abs($1.date.timeIntervalSince(time)) }
+    }
+}

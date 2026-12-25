@@ -1,0 +1,115 @@
+#if os(iOS)
+import SwiftUI
+import PulseCore
+
+extension Color {
+    static let pulse = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.30, green: 0.69, blue: 1, alpha: 1)
+            : UIColor(red: 0.02, green: 0.37, blue: 0.89, alpha: 1)
+    })
+    static let ocean = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.14, green: 0.86, blue: 0.76, alpha: 1)
+            : UIColor(red: 0.0, green: 0.48, blue: 0.42, alpha: 1)
+    })
+    static let amber = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? .systemOrange
+            : UIColor(red: 0.72, green: 0.31, blue: 0, alpha: 1)
+    })
+    static let alertRed = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 1, green: 0.42, blue: 0.4, alpha: 1)
+            : UIColor(red: 0.8, green: 0.15, blue: 0.14, alpha: 1)
+    })
+    static let surface = Color(uiColor: .secondarySystemGroupedBackground)
+    static let page = Color(uiColor: .systemGroupedBackground)
+}
+
+extension Metric {
+    func title(in dashboard: Dashboard) -> String {
+        switch self {
+        case .cpu: "CPU"
+        case .memory: "内存"
+        case .disk: "磁盘"
+        case .download: "下载"
+        case .upload: "上传"
+        case .ping(let probe): dashboard.name(for: probe) + "延迟"
+        case .loss(let probe): dashboard.name(for: probe) + "丢包率"
+        }
+    }
+
+    var tint: Color {
+        switch self {
+        case .memory, .upload: .indigo
+        case .cpu, .download: .pulse
+        case .disk, .ping: .ocean
+        case .loss: .amber
+        }
+    }
+}
+
+extension Server {
+    var location: String? {
+        guard let region else { return nil }
+        return Locale(identifier: "zh-Hans-CN").localizedString(forRegionCode: region) ?? region
+    }
+
+    var subtitle: String {
+        [location, group == "Default" ? nil : group].compactMap { $0 }.joined(separator: " · ")
+    }
+}
+
+enum Format {
+    static func decimal(_ input: Double, digits: Int = 1) -> String {
+        input.formatted(.number.precision(.fractionLength(0...digits)).grouping(.never))
+    }
+
+    static func percent(_ input: Double?, digits: Int = 0) -> String {
+        guard let input else { return "—" }
+        if input > 0, input < (digits == 0 ? 1 : 0.1) { return digits == 0 ? "<1%" : "<0.1%" }
+        return decimal(input, digits: digits) + "%"
+    }
+
+    static func speed(_ input: Double?) -> (value: String, unit: String) {
+        guard var amount = input else { return ("—", "") }
+        var index = 0
+        let units = ["B/s", "KB/s", "MB/s", "GB/s", "TB/s"]
+        while amount >= 1024, index < units.count - 1 {
+            amount /= 1024
+            index += 1
+        }
+        let digits = index == 0 || amount >= 100 ? 0 : (amount >= 10 ? 1 : 2)
+        return (decimal(amount, digits: digits), units[index])
+    }
+
+    static func bytes(_ input: Double) -> String {
+        var amount = input
+        var index = 0
+        let units = ["B", "KB", "MB", "GB", "TB", "PB"]
+        while amount >= 1024, index < units.count - 1 {
+            amount /= 1024
+            index += 1
+        }
+        return decimal(amount, digits: amount >= 100 ? 0 : 1) + " " + units[index]
+    }
+
+    static func metric(_ metric: Metric, _ input: Double?) -> String {
+        guard let input else { return "—" }
+        if metric.isPercentage { return percent(input, digits: 1) }
+        if metric.isSpeed {
+            let rate = speed(input)
+            return rate.value + " " + rate.unit
+        }
+        return decimal(input) + " ms"
+    }
+
+    static func uptime(since boot: Date, at now: Date) -> String {
+        let hours = Int(max(0, now.timeIntervalSince(boot)) / 3600)
+        if hours >= 24 { return "\(hours / 24) 天 \(hours % 24) 小时" }
+        if hours == 0 { return "不足 1 小时" }
+        return "\(hours) 小时"
+    }
+}
+#endif
