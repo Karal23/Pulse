@@ -18,7 +18,7 @@ package struct Cluster: Sendable {
     package let offline: [Server]
     package let attention: [Server]
 
-    package init(_ dashboard: Dashboard, at date: Date, group: String? = nil) {
+    package init(_ dashboard: Dashboard, at date: Date, group: String? = nil, ids: Set<String>? = nil) {
         self.date = date
         self.group = group
         outsideIssues = group.map { key in
@@ -26,7 +26,8 @@ package struct Cluster: Sendable {
                 $0.groupKey != key && (!$0.isOnline(at: date) || $0.metrics.needsAttention)
             }.count
         } ?? 0
-        members = group.map { key in dashboard.servers.filter { $0.groupKey == key } } ?? dashboard.servers
+        let scoped = group.map { key in dashboard.servers.filter { $0.groupKey == key } } ?? dashboard.servers
+        members = ids.map { included in scoped.filter { included.contains($0.id) } } ?? scoped
         online = members.filter { $0.isOnline(at: date) }
         offline = members.filter { !$0.isOnline(at: date) }
         attention = online.filter { $0.metrics.needsAttention }
@@ -43,9 +44,19 @@ package struct Cluster: Sendable {
     // Directional counters can be absent independently. Keep the reported
     // portion, including each offline machine's last known reading.
     package var monthlyTraffic: (bytes: Double?, complete: Bool) {
-        let values = members.flatMap { [$0.metrics[.net_rx_monthly], $0.metrics[.net_tx_monthly]] }
+        let visible = members.filter(\.plan.showsTraffic)
+        let values = visible.flatMap { [$0.metrics[.net_rx_monthly], $0.metrics[.net_tx_monthly]] }
             .compactMap { $0 }
-        return (values.isEmpty ? nil : values.reduce(0, +), values.count == members.count * 2)
+        return (values.isEmpty ? nil : values.reduce(0, +), values.count == visible.count * 2)
+    }
+
+    package var regions: [(code: String, online: Int, count: Int)] {
+        Dictionary(grouping: members, by: { $0.region ?? "" }).map { code, hosts in
+            (code: code, online: hosts.count { $0.isOnline(at: date) }, count: hosts.count)
+        }.sorted { first, second in
+            if first.count == second.count { return first.code < second.code }
+            return first.count > second.count
+        }
     }
 
     // An incomplete set of reports can't establish which machine accounts

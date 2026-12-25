@@ -146,6 +146,19 @@ package struct LineSurvey: Sendable {
         return (hosts.count, probes.count)
     }
 
+    private init(lines: [Line], dates: [Date], window: ProbeWindow) {
+        self.lines = lines
+        self.dates = dates
+        self.window = window
+        summary = Summary(lines)
+    }
+
+    // Filtering must not shift a selected bucket when the newest host
+    // is removed from the results.
+    package func filtered(to servers: Set<String>) -> Self {
+        Self(lines: lines.filter { servers.contains($0.server.id) }, dates: dates, window: window)
+    }
+
     package var observedIntervals: Int { history.filter { $0.observed > 0 }.count }
     package var affectedIntervals: Int { history.filter { $0.affected > 0 }.count }
 

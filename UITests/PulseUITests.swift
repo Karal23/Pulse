@@ -23,6 +23,7 @@ final class PulseUITests: XCTestCase {
 
     private func removePanel(back levels: Int = 0) {
         for _ in 0..<levels { waitFor("BackButton").tap() }
+        if !element("settings").exists { tab("总览") }
         waitFor("settings").tap()
         waitFor("移除面板").tap()
         let confirmation = app.buttons["移除"]
@@ -38,9 +39,21 @@ final class PulseUITests: XCTestCase {
         XCTAssertFalse(waitFor("connect").isEnabled)
     }
 
-    private func showStatistics(_ option: String) {
-        waitFor("statistics").tap()
-        waitFor(option).tap()
+    private func tab(_ title: String) {
+        let button = app.tabBars.buttons[title]
+        if !button.exists && !button.waitForExistence(timeout: 3) {
+            // Minimized tabs expand from the leading edge of the safe area.
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.13, dy: 0.94)).tap()
+        }
+        XCTAssertTrue(button.waitForExistence(timeout: 5))
+        button.tap()
+    }
+
+    private func section(_ title: String) {
+        waitFor("compareSections").tap()
+        let action = app.buttons[title].firstMatch
+        XCTAssertTrue(action.waitForExistence(timeout: 8))
+        action.tap()
     }
 
     private func choosePeriod(_ title: String, publicAccess: Bool = true) {
@@ -60,8 +73,6 @@ final class PulseUITests: XCTestCase {
         for label in ["675", "KB/s", "10.6", "MB/s", "662", "GB"] {
             XCTAssertTrue(traffic.contains(label))
         }
-        let leader = waitFor("flowInsight").label
-        XCTAssertTrue(leader.contains("西部存储") && leader.contains("92%"))
         XCTAssertTrue(waitFor("risingLatency").label.contains("1 台"))
         for id in 0...2 { XCTAssertTrue(waitFor("server-node-" + String(id)).isHittable) }
         let osaka = element("server-node-1")
@@ -73,7 +84,7 @@ final class PulseUITests: XCTestCase {
         XCTAssertTrue(line.isHittable)
         XCTAssertTrue((line.value as? String)?.contains("延迟升高") == true)
         XCTAssertTrue((element("metric-磁盘").value as? String)?.contains("可用 71.2 GB") == true)
-        cpu.coordinate(withNormalizedOffset: CGVector(dx: 0.48, dy: 1.65)).tap()
+        cpu.coordinate(withNormalizedOffset: CGVector(dx: 0.48, dy: 1.42)).tap()
         waitFor("cursorTime")
         XCTAssertFalse((cpu.value as? String)?.hasPrefix("3%，") == true)
         XCTAssertFalse((download.value as? String)?.hasPrefix("50.8 KB/s") == true)
@@ -82,6 +93,9 @@ final class PulseUITests: XCTestCase {
         XCTAssertTrue((cpu.value as? String)?.hasPrefix("3%，") == true)
         XCTAssertTrue((line.value as? String)?.contains("154 ms") == true)
         waitFor("BackButton").tap()
+        waitFor("homeTraffic").tap()
+        let leader = waitFor("flowInsight").label
+        XCTAssertTrue(leader.contains("西部存储") && leader.contains("92%"))
         waitFor("flowInsight").tap()
         XCTAssertTrue((waitFor("metric-上传").value as? String)?.contains("9.77 MB/s") == true)
         removePanel(back: 1)
@@ -168,7 +182,7 @@ final class PulseUITests: XCTestCase {
         let route = waitFor("route-ct")
         XCTAssertTrue(route.isHittable)
         XCTAssertTrue(route.label.contains("电信"))
-        XCTAssertTrue((route.value as? String)?.contains("延迟 58 ms，丢包 0%") == true)
+        XCTAssertTrue((route.value as? String)?.contains("延迟 58 ms，丢包率 0%") == true)
         choosePeriod("6 小时")
         waitFor("metric-内存").tap()
         XCTAssertTrue(waitFor("peak-内存").isHittable)
@@ -186,10 +200,10 @@ final class PulseUITests: XCTestCase {
         waitFor("sort-default")
         XCTAssertTrue(waitFor("server-node-1").label.contains("置顶"))
         XCTAssertLessThan(element("server-node-1").frame.minY, element("server-node-0").frame.minY)
-        removePanel(back: 1)
+        removePanel()
     }
 
-    func testReadOnlyPasswordAndHistory() async {
+    func testReadOnlyPasswordAndHistory() {
         launchUnconfigured()
         enter("private.test", into: "address")
         waitFor("connect").tap()
@@ -208,32 +222,19 @@ final class PulseUITests: XCTestCase {
         let menu = waitFor("period")
         let initialMenuFrame = menu.frame
         waitFor("route-ct").tap()
-        waitFor("metric-电信延迟")
-        XCTAssertTrue(waitFor("peak-电信延迟").exists)
-        // The charts exist before the automatic scroll folds the large title.
-        // Resolve the tap target only once the toolbar has moved above its old frame.
-        let collapsed = XCTNSPredicateExpectation(predicate: NSPredicate { object, _ in
-            guard let menu = object as? XCUIElement else { return false }
-            let frame = menu.frame
-            return !frame.isEmpty && frame.maxY <= initialMenuFrame.minY
-        }, object: menu)
-        await fulfillment(of: [collapsed], timeout: 15)
-        let details = waitFor("distribution-电信延迟")
-        XCTAssertTrue(details.isHittable)
-        details.tap()
         XCTAssertTrue(waitFor("latencyDistribution").label.contains("P95"))
-        waitFor("metric-电信丢包率")
-        XCTAssertTrue(waitFor("peak-电信丢包率").exists)
-        XCTAssertTrue(element("peak-电信延迟").exists)
-        waitFor("peak-电信丢包率").tap()
-        XCTAssertTrue(waitFor("cursorTime").exists)
-        XCTAssertTrue((element("metric-电信丢包率").value as? String)?.hasPrefix("8%，") == true)
-        waitFor("metric-电信丢包率").tap()
-        XCTAssertFalse(element("peak-电信丢包率").exists)
-        XCTAssertTrue(element("peak-电信延迟").exists)
+        XCTAssertTrue(waitFor("peak-电信延迟").exists)
+        let loss = waitFor("peak-电信丢包率")
+        if !loss.isHittable { app.swipeUp() }
+        loss.tap()
+        waitFor("cursorTime")
+        XCTAssertTrue((waitFor("route-ct").value as? String)?.contains("丢包率 8%") == true)
+        XCTAssertEqual(menu.frame.minY, initialMenuFrame.minY, accuracy: 1)
         waitFor("resumeLive").tap()
         XCTAssertEqual(waitFor("period").value as? String, "7 天")
-        waitFor("BackButton").tap()
+        waitFor("route-ct").tap()
+        XCTAssertFalse(element("peak-电信丢包率").exists)
+        XCTAssertFalse(element("peak-电信延迟").exists)
         removePanel(back: 1)
         app.terminate()
         app.launch()
@@ -250,27 +251,32 @@ final class PulseUITests: XCTestCase {
         waitFor("server-node-1").tap()
         let first = waitFor("route-node_1")
         XCTAssertTrue(first.label.contains("华北多线接入节点"))
-        XCTAssertTrue((first.value as? String)?.contains("全丢包，丢包 100%") == true)
-        XCTAssertLessThan(first.frame.minY, waitFor("route-ct").frame.minY)
+        XCTAssertTrue((first.value as? String)?.contains("全丢包，丢包率 100%") == true)
+        for probe in ["ct", "cu", "node_1"] {
+            XCTAssertTrue(waitFor("route-" + probe).isHittable)
+        }
         first.tap()
-        let delay = waitFor("metric-华北多线接入节点延迟")
-        let loss = waitFor("metric-华北多线接入节点丢包率")
-        XCTAssertTrue((delay.value as? String)?.hasPrefix("全丢包") == true)
-        XCTAssertTrue((loss.value as? String)?.hasPrefix("100%") == true)
-        XCTAssertTrue(loss.isHittable)
-        XCTAssertLessThan(loss.frame.minY, waitFor("route-ct").frame.minY)
+        XCTAssertTrue(waitFor("peak-华北多线接入节点丢包率").exists)
+        XCTAssertTrue(first.isSelected)
         first.tap()
+        XCTAssertFalse(element("peak-华北多线接入节点丢包率").exists)
+        if !element("metric-下载").isHittable { app.swipeDown() }
         waitFor("metric-下载").tap()
         waitFor("peak-下载").tap()
         let time = waitFor("cursorTime").label
-        waitFor("metric-CPU").tap()
+        let cpu = waitFor("metric-CPU")
+        if cpu.frame.minY < element("period").frame.maxY {
+            app.swipeDown()
+        }
+        XCTAssertEqual(waitFor("cursorTime").label, time)
+        XCTAssertGreaterThanOrEqual(cpu.frame.minY, element("period").frame.maxY)
+        cpu.tap()
         waitFor("peak-CPU")
         XCTAssertEqual(waitFor("cursorTime").label, time)
         XCTAssertTrue((element("metric-CPU").value as? String)?.hasPrefix("76%，") == true)
         choosePeriod("24 小时")
         XCTAssertFalse(element("cursorTime").exists)
         XCTAssertTrue((waitFor("metric-CPU").value as? String)?.hasPrefix("95.2%，") == true)
-        waitFor("BackButton").tap()
         removePanel(back: 1)
     }
 
@@ -299,7 +305,7 @@ final class PulseUITests: XCTestCase {
         waitFor("sort-default")
         waitFor("server-node-4")
         XCTAssertFalse(element("server-node-0").exists)
-        waitFor("BackButton").tap()
+        tab("总览")
         waitFor("outsideIssues").tap()
         waitFor("offlineFilter").tap()
         waitFor("sort-default")
@@ -312,22 +318,20 @@ final class PulseUITests: XCTestCase {
         XCTAssertLessThan(element("server-node-0").frame.minY, element("server-node-2").frame.minY)
         waitFor("sort-default").tap()
         XCTAssertLessThan(waitFor("server-node-2").frame.minY, element("server-node-3").frame.minY)
-        removePanel(back: 1)
+        removePanel()
     }
 
     func testCapacityAndActivity() {
         launchUnconfigured()
         enter("fleet.test", into: "address")
         waitFor("connect").tap()
-        showStatistics("resources")
+        waitFor("allNodes")
+        tab("对比")
         XCTAssertTrue(waitFor("capacity-CPU").label.contains("14.8%"))
         XCTAssertTrue(waitFor("capacity-内存").label.contains("35.9%"))
         XCTAssertTrue(waitFor("capacity-磁盘").label.contains("48.9%"))
-        waitFor("compareNode").tap()
-        waitFor("西部存储").tap()
-        for name in ["CPU", "内存", "磁盘"] {
-            XCTAssertTrue((waitFor("capacity-" + name).value as? String)?.contains("西部存储") == true)
-        }
+        waitFor("sort-磁盘").tap()
+        XCTAssertLessThan(waitFor("server-node-4").frame.minY, waitFor("server-node-0").frame.minY)
         waitFor("capacity-磁盘").tap()
         XCTAssertTrue(waitFor("usage-node-4").label.contains("430 GB"))
         let io = waitFor("disk-summary")
@@ -337,17 +341,17 @@ final class PulseUITests: XCTestCase {
         XCTAssertTrue(waitFor("usage-node-1").label.contains("17.25 ms"))
         XCTAssertLessThan(element("usage-node-1").frame.minY, element("usage-node-4").frame.minY)
         waitFor("BackButton").tap()
-        XCTAssertTrue(waitFor("traffic").label.contains("92%"))
-        waitFor("traffic").tap()
+        section("实时网速")
+        XCTAssertTrue(waitFor("flowInsight").label.contains("92%"))
         XCTAssertTrue(waitFor("network-node-4").label.contains("92"))
-        waitFor("networkOrder").tap()
-        waitFor("下载占比").tap()
+        waitFor("sort-network-下载").tap()
         XCTAssertTrue(waitFor("network-node-5").label.contains("31.9%"))
-        waitFor("networkOrder").tap()
-        waitFor("TCP 连接").tap()
-        XCTAssertTrue(waitFor("network-node-3").label.contains("TCP 774"))
-        waitFor("BackButton").tap()
-        removePanel(back: 1)
+        XCTAssertLessThan(element("network-node-5").frame.minY, element("network-node-4").frame.minY)
+        section("连接与进程")
+        XCTAssertTrue(waitFor("连接与进程-node-3").label.contains("TCP 774"))
+        waitFor("sort-连接与进程-TCP").tap()
+        XCTAssertLessThan(element("连接与进程-node-3").frame.minY, element("连接与进程-node-1").frame.minY)
+        removePanel()
     }
 
     func testLastIntervalIsSeparateFromLive() {
@@ -355,51 +359,155 @@ final class PulseUITests: XCTestCase {
         enter("forty.test", into: "address")
         waitFor("connect").tap()
         XCTAssertEqual(waitFor("allNodes").label, "37/40 台在线")
-        showStatistics("showLines")
+        tab("线路")
         XCTAssertTrue(waitFor("lossCoverage").label.contains("4/111"))
         XCTAssertTrue(waitFor("lastLossCount").label.contains("12 条丢包"))
-        let group = waitFor("group-cu").value as? String ?? ""
-        XCTAssertTrue(group.contains("2/25 台") && group.contains("4 台全丢包"))
+        XCTAssertTrue(element("lossCoverage").label.contains("4 台有丢包"))
+        XCTAssertTrue(waitFor("lineServer-node-9").isHittable)
         waitFor("lossTimeline").coordinate(withNormalizedOffset: CGVector(dx: 0.975, dy: 0.5)).tap()
         waitFor("lineTime")
         XCTAssertTrue(waitFor("lossCoverage").label.contains("12/111"))
         waitFor("lineLive").tap()
         XCTAssertTrue(waitFor("lossCoverage").label.contains("4/111"))
-        removePanel(back: 1)
+        removePanel()
     }
 
     func testLineSurveyPreservesTheSample() {
         launchUnconfigured()
         enter("fleet.test", into: "address")
         waitFor("connect").tap()
-        showStatistics("resources")
-        let summary = waitFor("lineSummary")
-        XCTAssertTrue(summary.label.contains("延迟升高"))
-        summary.tap()
+        XCTAssertTrue(waitFor("risingLatency").label.contains("延迟升高"))
+        tab("线路")
         XCTAssertTrue(waitFor("lossCoverage").label.contains("0/18"))
         XCTAssertTrue(waitFor("line-node-1-ct").label.contains("154"))
         let time = waitFor("lossTimeline")
         time.coordinate(withNormalizedOffset: CGVector(dx: 0.475, dy: 0.5)).tap()
         let stamp = waitFor("lineTime").label
         XCTAssertTrue(element("lossCoverage").label.contains("3/18"))
-        XCTAssertTrue((element("group-ct").value as? String)?.contains("3/3 台") == true)
-        XCTAssertTrue(waitFor("该段 3 台丢包 · 1 组线路").exists)
+        XCTAssertTrue(element("lossCoverage").label.contains("3 台有丢包"))
         let line = waitFor("line-node-1-ct")
         XCTAssertTrue(line.label.contains("91") && line.label.contains("8%"))
         line.tap()
         let sample = waitFor("originalSample")
         XCTAssertTrue(sample.label.contains(stamp) && sample.label.contains("8%"))
         waitFor("cursorTime")
+        XCTAssertTrue(waitFor("route-ct").isSelected)
         waitFor("BackButton").tap()
-        waitFor("按节点").tap()
         XCTAssertEqual(waitFor("lineTime").label, stamp)
-        XCTAssertTrue((waitFor("group-node-node-1").value as? String)?.contains("1/3 条") == true)
         XCTAssertTrue(waitFor("line-node-1-ct").label.contains("华东电信骨干线路"))
-        waitFor("按线路").tap()
         XCTAssertTrue(waitFor("line-node-1-ct").label.contains("Osaka"))
+        XCTAssertFalse(element("lineGrouping").exists)
         waitFor("lineLive").tap()
         XCTAssertTrue(waitFor("lossCoverage").label.contains("0/18"))
-        removePanel(back: 2)
+        removePanel()
+    }
+
+    func testExpiryAllowanceAndBillingDetails() {
+        launchUnconfigured()
+        enter("pulse.test", into: "address")
+        waitFor("connect").tap()
+        let plans = waitFor("homePlans")
+        for value in ["剩余流量", "1.5 TB", "最近到期", "今天到期", "Frankfurt", "1 台流量超额", "1 台已过期"] {
+            XCTAssertTrue(plans.label.contains(value), plans.label)
+        }
+        XCTAssertTrue((waitFor("server-node-3").value as? String)?.contains("剩余 54.6 GB") == true)
+        plans.tap()
+        let summary = waitFor("planTotals").label
+        for value in ["498 GB", "总限额", "2 TB", "7 天内到期", "2 台", "已过期"] {
+            XCTAssertTrue(summary.contains(value), summary)
+        }
+        XCTAssertLessThan(waitFor("plan-node-3").frame.minY, waitFor("plan-node-1").frame.minY)
+        XCTAssertTrue(waitFor("plan-node-4").label.contains("已过期"))
+        XCTAssertTrue(element("plan-node-1").label.contains("剩余 2.6 GB"))
+        waitFor("sort-plan-剩余").tap()
+        XCTAssertLessThan(element("plan-node-4").frame.minY, element("plan-node-1").frame.minY)
+        element("plan-node-3").tap()
+        let plan = waitFor("planShortcut")
+        XCTAssertTrue(plan.label.contains("剩余 54.6 GB") && plan.label.contains("今天到期"))
+        plan.tap()
+        XCTAssertTrue(waitFor("balance").label.contains("128 GB"))
+        XCTAssertTrue(waitFor("expiryDate").isHittable)
+        XCTAssertEqual(waitFor("planDetails").value as? String, "已展开")
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "上传与下载取较大值")).firstMatch.exists)
+        waitFor("metric-进程").tap()
+        XCTAssertTrue(waitFor("peak-进程").exists)
+        removePanel(back: 1)
+    }
+
+    func testLossWarningPreservesHomeAndDetailPositions() async {
+        launchUnconfigured()
+        enter("change.test", into: "address")
+        waitFor("connect").tap()
+        let row = waitFor("server-node-0")
+        let next = waitFor("server-node-1")
+        let start = row.frame
+        let after = next.frame
+        let warning = row.label.contains("需关注")
+        let changed = XCTNSPredicateExpectation(predicate: NSPredicate { object, _ in
+            guard let button = object as? XCUIElement else { return false }
+            return button.label.contains("需关注") != warning
+        }, object: row)
+        await fulfillment(of: [changed], timeout: 15)
+        XCTAssertEqual(row.frame, start)
+        XCTAssertEqual(next.frame, after)
+        XCTAssertTrue(row.label.contains("日本"))
+        XCTAssertFalse(row.label.contains("电信"))
+        XCTAssertTrue((row.value as? String)?.contains("丢包率") == true)
+        row.tap()
+        let picker = waitFor("period")
+        let top = picker.frame.minY
+        let first = waitFor("metric-CPU").frame
+        for label in ["内存", "磁盘"] {
+            let frame = waitFor("metric-" + label).frame
+            XCTAssertEqual(frame.minY, first.minY, accuracy: 1)
+            XCTAssertEqual(frame.width, first.width, accuracy: 1)
+        }
+        let upper = app.coordinate(withNormalizedOffset: CGVector(dx: 0.46, dy: 0.43))
+        let lower = app.coordinate(withNormalizedOffset: CGVector(dx: 0.46, dy: 0.66))
+        lower.press(forDuration: 0.12, thenDragTo: upper, withVelocity: .slow, thenHoldForDuration: 0.22)
+        XCTAssertEqual(picker.frame.minY, top, accuracy: 1)
+        XCTAssertLessThan(element("metric-CPU").frame.minY, first.minY)
+        upper.press(forDuration: 0.12, thenDragTo: lower, withVelocity: .slow, thenHoldForDuration: 0.22)
+        XCTAssertEqual(picker.frame.minY, top, accuracy: 1)
+        XCTAssertEqual(element("metric-CPU").frame.minY, first.minY, accuracy: 3)
+        XCTAssertFalse(element("cursorTime").exists)
+        removePanel(back: 1)
+    }
+
+    func testOtherGroupWarningKeepsSelectedServersInPlace() {
+        launchUnconfigured()
+        enter("change.test", into: "address")
+        waitFor("connect").tap()
+        waitFor("scope").tap()
+        waitFor("存储").tap()
+        XCTAssertEqual(waitFor("allNodes").label, "2 台全部在线")
+        let first = waitFor("server-node-4")
+        let second = waitFor("server-node-5")
+        let alert = element("outsideIssues")
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 12))
+        let frames = [first.frame, second.frame]
+        XCTAssertTrue(alert.waitForExistence(timeout: 12))
+        XCTAssertTrue(alert.label.contains("1 台"))
+        XCTAssertEqual([first.frame, second.frame], frames)
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 12))
+        XCTAssertEqual([first.frame, second.frame], frames)
+        removePanel()
+    }
+
+    func testNoHistoryDoesNotInventAPlanOrProbe() {
+        launchUnconfigured()
+        enter("quiet.test", into: "address")
+        waitFor("connect").tap()
+        XCTAssertFalse(element("homePlans").exists)
+        waitFor("server-node-3").tap()
+        waitFor("该时段没有采样数据")
+        XCTAssertFalse(element("planShortcut").exists)
+        XCTAssertFalse(element("route-ct").exists)
+        XCTAssertTrue(waitFor("metric-CPU").exists)
+        waitFor("BackButton").tap()
+        tab("线路")
+        waitFor("暂无线路读数")
+        removePanel()
     }
 
     func testEmptyPanelAndFailedChange() {

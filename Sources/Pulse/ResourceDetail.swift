@@ -29,7 +29,7 @@ struct ResourceDetail: View {
 
     private func sortNodes() {
         let current = monitor.dashboard.map {
-            Cluster($0, at: monitor.lastContact ?? cluster.date, group: cluster.group)
+            Cluster($0, at: monitor.lastContact ?? cluster.date, group: cluster.group, ids: Set(cluster.members.map(\.id)))
         } ?? cluster
         let nodes = current.resource(usage.metric).nodes
         let values = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0) })
@@ -58,7 +58,7 @@ struct ResourceDetail: View {
                     LiveNumber(Format.percent(usage.percent, digits: 1))
                         .font(.system(.largeTitle, design: .rounded, weight: .bold))
                     if let percent = usage.percent {
-                        Meter(percent: percent, color: percent >= 90 ? .amber : .pulse)
+                        Meter(percent: percent)
                     }
                     layout {
                         Text("总计 " + amount(usage.capacity > 0 ? usage.capacity : nil))
@@ -154,7 +154,7 @@ struct ResourceDetail: View {
                     .fixedSize(horizontal: !stacked, vertical: true)
             }
             if let node {
-                Meter(percent: node.percent, color: high ? .amber : .pulse)
+                Meter(percent: node.percent)
                 if node.capacity != nil {
                     layout {
                         if stacked {

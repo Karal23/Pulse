@@ -8,19 +8,21 @@ struct HomeView: View {
     let survey: LineSurvey
     let cards: Namespace.ID
     @Binding var path: NavigationPath
+    let compare: (ComparisonSection, NodeFilter) -> Void
+    let showLines: () -> Void
     @Environment(Monitor.self) private var monitor
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.dynamicTypeSize) private var type
     @State private var search = ""
     @State private var searching = false
-    @State private var priorities: [String: Int] = [:]
+    @State private var priorities: [String: Int]?
 
     private var results: [Server] {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         let pins = monitor.pins
         func rank(_ server: Server) -> Int {
             if pins.contains(server.id) { return -1 }
-            return priorities[server.id] ?? 2
+            return priorities?[server.id] ?? 2
         }
         return cluster.members.filter { query.isEmpty || $0.matches(query) }
             .sorted { rank($0) < rank($1) }
@@ -34,7 +36,8 @@ struct HomeView: View {
                 SyncNotice().listRowBackground(Color.clear).listRowSeparator(.hidden)
             }
             if search.isEmpty {
-                HomeDigest(cluster: cluster, rises: Array(rises.values), path: $path)
+                HomeDigest(cluster: cluster, rises: Array(rises.values), path: $path,
+                           compare: compare, showLines: showLines)
                     .buttonStyle(.plain)
                     .listRowInsets(.horizontal, 23)
                     .listRowInsets(.vertical, 0)
@@ -86,7 +89,8 @@ struct HomeView: View {
                 }
             }
         }
-        .onChange(of: cluster.members.map(\.id), initial: true) { captureOrder() }
+        .onAppear { if priorities == nil { captureOrder() } }
+        .onChange(of: cluster.members.map(\.id)) { captureOrder() }
         .onChange(of: cluster.group) { search = "" }
         .animation(reduced ? nil : .snappy(duration: 0.32), value: monitor.pins)
         .refreshable {
@@ -100,18 +104,42 @@ struct HomeView: View {
         let layout = large ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
                            : AnyLayout(HStackLayout(spacing: 8))
         return layout {
-            Text(search.isEmpty ? "服务器" : "找到 \(results.count) 台")
-                .font(.title3.bold()).accessibilityAddTraits(.isHeader)
+            HStack(spacing: 12) {
+                Text(search.isEmpty ? "服务器" : "找到 \(results.count) 台")
+                    .font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                    .layoutPriority(1)
+                if search.isEmpty && cluster.outsideIssues > 0 {
+                    outsideIssues.transition(.opacity)
+                }
+            }
+            .frame(minHeight: 44)
+            .animation(reduced ? nil : .easeInOut(duration: 0.25), value: cluster.outsideIssues > 0)
             if !large { Spacer(minLength: 0) }
             if dashboard.groups.count > 1 {
                 ScopeMenu(groups: dashboard.groups, fullWidth: large).buttonStyle(.plain)
-            } else if !large {
-                Text(cluster.date, format: .dateTime.hour().minute().second())
-                    .font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
-                    .accessibilityLabel("上次同步 " + cluster.date.formatted(date: .omitted, time: .standard))
             }
         }
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+    }
+
+    private var outsideIssues: some View {
+        Button { monitor.selectGroup(nil) } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                ViewThatFits(in: .horizontal) {
+                    Text("组外 \(cluster.outsideIssues) 台").fixedSize()
+                    Text("\(cluster.outsideIssues)").lineLimit(1)
+                }
+            }
+            .font(.footnote.weight(.semibold)).monospacedDigit()
+            .foregroundStyle(Color.amber)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("组外还有 \(cluster.outsideIssues) 台异常")
+        .accessibilityHint("查看全部分组")
+        .accessibilityIdentifier("outsideIssues")
     }
 
     private func captureOrder() {
@@ -124,6 +152,8 @@ private struct HomeDigest: View {
     let cluster: Cluster
     let rises: [LineSurvey.Line]
     @Binding var path: NavigationPath
+    let compare: (ComparisonSection, NodeFilter) -> Void
+    let showLines: () -> Void
     @Environment(Monitor.self) private var monitor
     @Environment(\.dynamicTypeSize) private var type
     private var stacked: Bool { type >= .xxLarge }
@@ -132,55 +162,39 @@ private struct HomeDigest: View {
         return "\(cluster.online.count)/\(cluster.members.count) 台在线"
     }
 
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    private var layout: AnyLayout {
+        stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 9))
+    }
+
     var body: some View {
+        let plans = PlanSummary(cluster)
         VStack(alignment: .leading, spacing: 0) {
             status
-            if !cluster.offline.isEmpty || !cluster.attention.isEmpty || !rises.isEmpty {
-                let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
-                                     : AnyLayout(HStackLayout(spacing: 10))
-                layout {
-                    if !cluster.offline.isEmpty {
-                        filter("离线", count: cluster.offline.count, key: .offline)
-                    }
-                    if !cluster.attention.isEmpty {
-                        filter("需关注", count: cluster.attention.count, key: .attention)
-                    }
-                    if let first = rises.first {
-                        Button {
-                            if rises.count == 1 { path.append(first.server.id) }
-                            else { path.append(HomeRoute.lines(nil)) }
-                        } label: {
-                            warning("\(rises.count) 台延迟升高", symbol: "arrow.up.right.circle.fill")
-                        }
-                        .accessibilityLabel("\(rises.count) 台延迟升高")
-                        .accessibilityIdentifier("risingLatency")
-                    }
-                }
-            }
-            if cluster.outsideIssues > 0 {
-                Button("组外还有 \(cluster.outsideIssues) 台异常，查看全部") { monitor.selectGroup(nil) }
-                    .font(.subheadline.weight(.medium)).foregroundStyle(Color.pulse)
-                    .frame(minHeight: 44)
-                    .accessibilityIdentifier("outsideIssues")
-            }
             if !cluster.online.isEmpty || cluster.monthlyTraffic.bytes != nil {
-                totals.padding(.top, cluster.offline.isEmpty && cluster.attention.isEmpty && rises.isEmpty ? 16 : 4)
+                totals.padding(.top, 7)
+            }
+            if plans.limited > 0 || plans.dated > 0 {
+                Button { compare(.plans, .all) } label: {
+                    HomePlans(plans: plans, date: cluster.date)
+                }
+                .padding(.top, 13)
+                .accessibilityHint("按到期日期查看各台流量和到期日")
+                .accessibilityIdentifier("homePlans")
             }
         }
-        .padding(.top, 8)
+        .padding(.top, 5)
     }
 
     private var status: some View {
-        let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
-                                              : AnyLayout(HStackLayout(spacing: 10))
-        return layout {
-            Button { path.append(HomeRoute.comparison(.all)) } label: {
-                HStack(spacing: 10) {
+        layout {
+            Button { compare(.resources, .all) } label: {
+                HStack(spacing: 8) {
                     SyncBeacon(stale: monitor.problem != nil, offline: !cluster.offline.isEmpty,
                                warning: !cluster.attention.isEmpty || !rises.isEmpty)
                     Text(onlineText)
-                        .font(.system(.title, design: .rounded, weight: .bold))
-                        .lineLimit(type.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.8)
+                        .font(.system(.title2, design: .rounded, weight: .bold))
+                        .lineLimit(type.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.78)
                         .monospacedDigit()
                 }
                 .frame(minHeight: 44).contentShape(.rect)
@@ -189,49 +203,40 @@ private struct HomeDigest: View {
             .accessibilityValue("上次同步 " + cluster.date.formatted(date: .omitted, time: .standard))
             .accessibilityHint("对比全部服务器")
             .accessibilityIdentifier("allNodes")
-            if !type.isAccessibilitySize { Spacer(minLength: 0) }
-            Menu {
-                Button("资源与用量", systemImage: "chart.bar.xaxis") { path.append(HomeRoute.statistics) }
-                    .accessibilityIdentifier("resources")
-                Button("服务器对比", systemImage: "tablecells") { path.append(HomeRoute.comparison(.all)) }
-                    .accessibilityIdentifier("compareServers")
-                Button("线路分析", systemImage: "waveform.path.ecg") { path.append(HomeRoute.lines(nil)) }
-                    .accessibilityIdentifier("showLines")
-                Button("流量详情", systemImage: "arrow.up.arrow.down") { path.append(Metric.download) }
-                    .accessibilityIdentifier("showTransfers")
-            } label: {
-                HStack(spacing: 4) {
-                    Text("统计")
-                    Image(systemName: "chevron.down").font(.caption.bold())
+            if !stacked { Spacer(minLength: 0) }
+            layout {
+                if !cluster.offline.isEmpty { filter("离线", count: cluster.offline.count, key: .offline) }
+                if !cluster.attention.isEmpty {
+                    let count = cluster.attention.count + rises.count { !$0.server.metrics.needsAttention }
+                    filter("需关注", count: count, key: .attention)
                 }
-                .foregroundStyle(Color.pulse)
-                .font(.subheadline.weight(.semibold))
-                .frame(minWidth: 44, minHeight: 44).contentShape(.rect)
+                else if let first = rises.first {
+                    Button {
+                        if rises.count == 1 { path.append(first.server.id) } else { showLines() }
+                    } label: {
+                        Text("\(rises.count) 台延迟升高").foregroundStyle(Color.amber)
+                            .frame(minHeight: 44).contentShape(.rect)
+                    }
+                    .accessibilityIdentifier("risingLatency")
+                }
             }
-            .accessibilityIdentifier("statistics")
+            .font(.subheadline.weight(.medium))
+            .lineLimit(stacked ? nil : 1).minimumScaleFactor(0.75)
+            .frame(minHeight: 44, alignment: .leading)
+            .animation(reduced ? nil : .easeInOut(duration: 0.28), value: cluster.attention.isEmpty)
         }
     }
 
     private func filter(_ title: String, count: Int, key: NodeFilter) -> some View {
         let offline = key == .offline
         let text = "\(count) 台" + title
-        return Button { path.append(HomeRoute.comparison(key)) } label: {
-            warning(text, symbol: offline ? "minus.circle.fill" : "exclamationmark.triangle.fill", offline: offline)
+        return Button { compare(.resources, key) } label: {
+            Text(text)
+                .foregroundStyle(offline ? Color.alertRed : Color.amber)
+                .frame(minWidth: 44, minHeight: 44).contentShape(.rect)
         }
         .accessibilityLabel(text)
         .accessibilityIdentifier(offline ? "offlineFilter" : "attentionFilter")
-    }
-
-    private func warning(_ text: String, symbol: String, offline: Bool = false) -> some View {
-        HStack(spacing: 4) {
-            Image(systemName: symbol)
-            Text(text)
-            Image(systemName: "chevron.forward").font(.caption2.bold())
-        }
-        .lineLimit(stacked ? nil : 1).minimumScaleFactor(0.8)
-        .foregroundStyle(offline ? Color.alertRed : Color.amber)
-        .font(.subheadline.weight(.semibold))
-        .frame(minHeight: 44).contentShape(.rect)
     }
 
     private var totals: some View {
@@ -242,24 +247,26 @@ private struct HomeDigest: View {
         let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
                              : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
         return VStack(alignment: .leading, spacing: 4) {
-            Button { path.append(Metric.download) } label: {
+            Button { compare(.network, .all) } label: {
                 layout {
                     rate(download)
                     rate(upload)
                     let amount = month.bytes.map { Format.byteParts($0) }
-                    figure(month.complete || amount == nil ? "本月流量" : "月流量·部分",
-                           value: amount?.value ?? "—", unit: amount?.unit ?? "")
+                    if cluster.members.contains(where: { $0.plan.showsTraffic }) {
+                        figure(month.complete || amount == nil ? "本月流量" : "月流量·部分",
+                               value: amount?.value ?? "—", unit: amount?.unit ?? "")
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(.rect)
             }
             .accessibilityHint("查看各台的网速和流量统计")
             .accessibilityIdentifier("homeTraffic")
-            if let leader {
+            if let leader, !cluster.members.contains(where: { $0.plan.limit != nil || $0.plan.expiry != nil }) {
                 Button { path.append(leader.server.id) } label: {
                     let text = leader.metric == .upload ? "的上传占比" : "的下载占比"
                     let percent = Format.share(leader.percent)
-                    VStack(alignment: .leading, spacing: 9) {
+                    VStack(alignment: .leading, spacing: 4) {
                         if type.isAccessibilitySize {
                             Text(leader.server.name).font(.subheadline.weight(.semibold))
                         }
@@ -276,20 +283,18 @@ private struct HomeDigest: View {
                             DisclosureArrow()
                         }
                         .font(.subheadline.weight(.medium))
-                        Meter(percent: leader.percent, color: leader.metric.tint)
                     }
                     .frame(minHeight: 44).contentShape(.rect)
                 }
-                .padding(.vertical, 7)
                 .accessibilityLabel(leader.server.name + (leader.metric == .upload ? "占总上传的" : "占总下载的") +
                                     Format.share(leader.percent))
                 .accessibilityHint("查看这台服务器")
                 .accessibilityIdentifier("flowInsight")
-            } else if cluster.online.count > 1 {
+            } else if cluster.online.count > 1 && !cluster.members.contains(where: { $0.plan.limit != nil || $0.plan.expiry != nil }) {
                 let active = cluster.online.filter {
                     ($0.metrics.value(.download) ?? 0) > 0 || ($0.metrics.value(.upload) ?? 0) > 0
                 }
-                Button { path.append(Metric.download) } label: {
+                Button { compare(.network, .all) } label: {
                     HStack(spacing: 5) {
                         Text(active.isEmpty ? "查看流量详情" : "\(active.count) 台正在传输数据")
                         DisclosureArrow()
@@ -299,7 +304,6 @@ private struct HomeDigest: View {
                     .foregroundStyle(.secondary)
                     .frame(minHeight: 44).contentShape(.rect)
                 }
-                .padding(.vertical, 7)
             }
         }
     }
@@ -325,13 +329,12 @@ private struct HomeDigest: View {
             }
             .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
             if sideBySide { Spacer() }
-            HStack(alignment: .firstTextBaseline, spacing: 3) {
-                LiveNumber(value).font(.system(.title2, design: .rounded, weight: .bold))
-                if !unit.isEmpty {
-                    Text(unit).font(.footnote.weight(.medium)).foregroundStyle(.secondary)
-                }
-            }
-            .lineLimit(1)
+            let amount = Text(value).font(.system(.title2, design: .rounded, weight: .bold))
+            let suffix = Text(unit.isEmpty ? "" : " " + unit).font(.footnote.weight(.medium)).foregroundStyle(.secondary)
+            Text("\(amount)\(suffix)")
+                .monospacedDigit().lineLimit(1)
+                .contentTransition(reduced ? .identity : .numericText())
+                .animation(reduced ? nil : .easeOut(duration: 0.2), value: value)
         }
         .lineLimit(type.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.78)
         .frame(maxWidth: .infinity, alignment: .leading)

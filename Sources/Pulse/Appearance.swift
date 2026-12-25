@@ -63,6 +63,7 @@ extension Color {
 extension Metric {
     func title(in dashboard: Dashboard) -> String {
         switch self {
+        case .extra(let reading): reading.title
         case .cpu: "CPU"
         case .memory: "内存"
         case .disk: "磁盘"
@@ -75,7 +76,9 @@ extension Metric {
 
     var tint: Color {
         switch self {
-        case .memory, .upload: .indigo
+        case .extra(let reading): reading.isPercentage ? .ocean : .pulse
+        case .memory: .purple
+        case .upload: .indigo
         case .cpu, .download: .pulse
         case .disk, .ping: .ocean
         case .loss: .amber
@@ -184,6 +187,9 @@ enum Format {
         if metric.isSpeed {
             let rate = speed(input)
             return rate.value + " " + rate.unit
+        }
+        if case .extra(let reading) = metric {
+            return decimal(input, digits: 2) + reading.unit
         }
         return decimal(input) + " ms"
     }

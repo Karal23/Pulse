@@ -21,15 +21,20 @@ package enum Probe: String, CaseIterable, Codable, Sendable {
 package enum Metric: Hashable, Sendable {
     case cpu, memory, disk, download, upload
     case ping(Probe), loss(Probe)
+    case extra(AdditionalReading)
 
     package var isPercentage: Bool {
         switch self {
         case .cpu, .memory, .disk, .loss: true
+        case .extra(let reading): reading.isPercentage
         default: false
         }
     }
 
-    package var isSpeed: Bool { self == .download || self == .upload }
+    package var isSpeed: Bool {
+        if case .extra(let reading) = self { return reading.isRate }
+        return self == .download || self == .upload
+    }
 
     package static let resources: [Metric] = [.cpu, .memory, .disk]
 
@@ -52,10 +57,20 @@ struct Key: CodingKey {
 }
 
 extension KeyedDecodingContainer<Key> {
+    func flag(_ key: String) -> Bool? {
+        if let value = try? decode(Bool.self, forKey: Key(key)) { return value }
+        if let value = number(key) { return value == 1 }
+        switch string(key) {
+        case "true": return true
+        case "false": return false
+        default: return nil
+        }
+    }
+
     func number(_ key: String) -> Double? {
         // A literal false is a disabled probe, never a 0 ms / 0% reading.
         let field = Key(key)
-        let value = (try? decode(Double.self, forKey: field)) ?? string(key).flatMap(Double.init)
+        let value = (try? decode(Double.self, forKey: field)) ?? string(key).flatMap { Double($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
         guard let value, value.isFinite, value >= 0 else { return nil }
         return value
     }
@@ -74,18 +89,25 @@ extension KeyedDecodingContainer<Key> {
 package struct Measurements: Decodable, Equatable, Sendable {
     package enum Field: String, CaseIterable, Sendable {
         case cpu, cpu_cores, ram_total, ram_used, disk_total, disk_used, swap_total, swap_used
-        case net_in_speed, net_out_speed, net_rx_monthly, net_tx_monthly
+        case net_in_speed, net_out_speed, net_rx, net_tx, net_rx_monthly, net_tx_monthly
         case processes, tcp_conn, udp_conn
     }
 
     private var numbers: [Field: Double] = [:]
     private var probes: [Probe: ProbeValue] = [:]
     package private(set) var diskIO: DiskIO?
+    package private(set) var load: [Double]?
+    package private(set) var graphics: [String]?
+    package private(set) var kernel: String?
+    package private(set) var region: String?
 
     package struct DiskIO: Equatable, Sendable {
         package let read: Double?
         package let write: Double?
         package let wait: Double?
+        package let readBytes: Double?
+        package let writeBytes: Double?
+        package let utilization: Double?
 
         package var operations: Double? {
             guard let read, let write else { return nil }
@@ -103,14 +125,23 @@ package struct Measurements: Decodable, Equatable, Sendable {
         for field in Field.allCases {
             numbers[field] = fields.number(field.rawValue)
         }
+        if let text = fields.string("load") ?? fields.string("load_avg") {
+            let values = text.split { $0 == "," || $0.isWhitespace }.compactMap { Double($0) }
+            if values.count == 3, values.allSatisfy({ $0.isFinite && $0 >= 0 }) { load = values }
+        }
+        graphics = GraphicsInfo.read(fields)
+        kernel = fields.string("kernel_version")
+        region = fields.string("region")?.uppercased()
         let disk = try? fields.nestedContainer(keyedBy: Key.self, forKey: Key("disk"))
         func io(_ name: String) -> Double? {
             if let disk { return disk.number(name) }
             return fields.number("disk_" + name)
         }
         let read = io("read_iops"), write = io("write_iops"), wait = io("await_ms")
-        if read != nil || write != nil || wait != nil {
-            diskIO = DiskIO(read: read, write: write, wait: wait)
+        let input = io("read_bps"), output = io("write_bps"), busy = io("util")
+        if [read, write, wait, input, output, busy].contains(where: { $0 != nil }) {
+            diskIO = DiskIO(read: read, write: write, wait: wait,
+                            readBytes: input, writeBytes: output, utilization: busy)
         }
         for probe in Probe.allCases {
             let ping = "ping_" + probe.rawValue
@@ -130,8 +161,22 @@ package struct Measurements: Decodable, Equatable, Sendable {
         if new.diskIO != nil || new[.disk_used] != nil || new[.disk_total] != nil {
             diskIO = new.diskIO
         }
+        if let load = new.load { self.load = load }
+        if let graphics = new.graphics { self.graphics = graphics }
+        if let kernel = new.kernel { self.kernel = kernel }
+        if let region = new.region { self.region = region }
         numbers.merge(new.numbers) { _, value in value }
         probes.merge(new.probes) { _, value in value }
+    }
+
+    mutating func keepNewerReadings(from newer: Self) {
+        // Socket broadcasts omit these columns. Keep the counters from
+        // the newly received REST snapshot, including a monthly reset.
+        var overlay = newer
+        for field in [Field.net_rx_monthly, .net_tx_monthly, .cpu_cores] where self[field] != nil {
+            overlay.numbers[field] = nil
+        }
+        merge(overlay)
     }
 
     package subscript(_ field: Field) -> Double? { numbers[field] }
@@ -148,6 +193,7 @@ package struct Measurements: Decodable, Equatable, Sendable {
     package func value(_ metric: Metric) -> Double? {
         switch metric {
         case .cpu: self[.cpu]
+        case .extra(let key): reading(key)
         case .memory: percent(.ram_used, of: .ram_total)
         case .disk: percent(.disk_used, of: .disk_total)
         case .download: self[.net_in_speed]

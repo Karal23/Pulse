@@ -8,6 +8,18 @@ package struct Server: Decodable, Identifiable, Sendable {
     package let os: String?
     package let arch: String?
     package let cpuModel: String?
+    package let agentVersion: String?
+    package let kernel: String?
+    package let tags: String?
+    package let ipv4: Bool?
+    package let ipv6: Bool?
+    package let networkInterface: String?
+    package let connectionMode: String?
+    package let pingMode: String?
+    package let collectionInterval: Double?
+    package let reportInterval: Double?
+    package let socketInterval: Double?
+    package fileprivate(set) var plan: ServicePlan
     package var cores: Double? { metrics[.cpu_cores] }
     package let bootedAt: Date?
     package let latency: [LatencyPoint]
@@ -25,6 +37,18 @@ package struct Server: Decodable, Identifiable, Sendable {
         os = fields.string("os")
         arch = fields.string("arch")
         cpuModel = fields.string("cpu_info")
+        agentVersion = fields.string("agent_version")
+        kernel = fields.string("kernel_version")
+        tags = fields.string("tags")
+        ipv4 = fields.flag("ip_v4")
+        ipv6 = fields.flag("ip_v6")
+        networkInterface = fields.string("interface")
+        connectionMode = fields.string("connection_mode")
+        pingMode = fields.string("ping_mode")
+        collectionInterval = fields.number("collect_interval")
+        reportInterval = fields.number("report_interval")
+        socketInterval = fields.number("wss_report_interval")
+        plan = ServicePlan(fields)
         bootedAt = fields.date("boot_time")
         lastUpdated = fields.date("last_updated")
         metrics = try Measurements(from: decoder)
@@ -47,7 +71,7 @@ package struct Server: Decodable, Identifiable, Sendable {
 
     mutating func keepNewerReadings(from previous: Server) {
         if let time = previous.lastUpdated, lastUpdated.map({ $0 < time }) ?? true {
-            metrics = previous.metrics
+            metrics.keepNewerReadings(from: previous.metrics)
             lastUpdated = time
         }
     }
@@ -110,6 +134,9 @@ package struct Dashboard: Decodable, Sendable {
         self.positions = positions
         servers = hosts
         let config = try? fields.nestedContainer(keyedBy: Key.self, forKey: .sysConfig)
+        if let config {
+            for index in servers.indices { servers[index].plan.applyVisibility(config) }
+        }
         window = (try? config?.decode(ProbeWindow.self, forKey: Key("latency_window"))) ?? ProbeWindow()
         names = Dictionary(uniqueKeysWithValues: Probe.allCases.map {
             ($0, config?.string($0.nameKey) ?? $0.defaultName)

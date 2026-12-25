@@ -12,8 +12,6 @@ struct HistoryCard: View {
     let cursor: Date?
     let opening: Bool
     let scaleWidth: CGFloat
-    @State private var showingStatistics = false
-    @Environment(\.accessibilityReduceMotion) private var reduced
     let inspect: (Double) -> Void
     let jump: (Date) -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -45,18 +43,6 @@ struct HistoryCard: View {
                 .foregroundStyle(.secondary)
                 .padding(.vertical, 6)
         } else {
-            if let distribution = trend.latencyDistribution, showingStatistics {
-                let layout = typeSize >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5))
-                                                         : AnyLayout(HStackLayout(spacing: 20))
-                layout {
-                    statistic(period.label + "中位", distribution.median)
-                    statistic("P95", distribution.p95)
-                    Text("\(trend.points.count) 次采样").foregroundStyle(.secondary)
-                }
-                .font(.footnote.monospacedDigit())
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("latencyDistribution")
-            }
             statistics
         }
     }
@@ -73,21 +59,7 @@ struct HistoryCard: View {
         let layout = typeSize >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
                                           : AnyLayout(HStackLayout(spacing: 8))
         return layout {
-            if trend.latencyDistribution != nil {
-                Button {
-                    withAnimation(reduced ? nil : .smooth(duration: 0.22)) { showingStatistics.toggle() }
-                } label: {
-                    HStack(spacing: 4) {
-                        Text("详细统计")
-                        Image(systemName: "chevron.down").font(.caption2.bold())
-                            .rotationEffect(.degrees(showingStatistics ? 180 : 0))
-                    }
-                    .frame(minHeight: 44).contentShape(.rect)
-                }
-                .accessibilityIdentifier("distribution-" + metric.title(in: dashboard))
-            } else {
-                statistic("平均", trend.mean)
-            }
+            statistic("平均", trend.mean)
             if typeSize < .xxLarge { Spacer(minLength: 0) }
             if let peak = trend.peak {
                 Button {

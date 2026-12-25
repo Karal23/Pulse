@@ -9,7 +9,6 @@ struct ServerDetail: View {
     let rises: [Probe: LineSurvey.Line]
     @Environment(Monitor.self) private var monitor
     @Environment(\.scenePhase) private var phase
-    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var period = Period.hour
     @State private var samples: [Sample] = []
     @State private var historyError: String?
@@ -39,7 +38,7 @@ struct ServerDetail: View {
                     await monitor.refresh()
                 }
                 .navigationTitle(server.name)
-                .navigationBarTitleDisplayMode(typeSize.isAccessibilitySize ? .inline : .large)
+                .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button(pinned ? "取消置顶" : "置顶", systemImage: pinned ? "pin.fill" : "pin") {
@@ -97,6 +96,8 @@ private struct MachineSnapshot: View {
     @Environment(\.verticalSizeClass) private var heightClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    private enum Block { case lines, plan }
+
     // Hold the data and the scale together so a refresh cannot move the
     // selection while the user scrolls to a metric farther down the list.
     private struct Selection {
@@ -106,12 +107,12 @@ private struct MachineSnapshot: View {
     @State private var selection: Selection?
     @State private var expanded = Set<Metric>()
     @State private var opening: Metric?
-    @State private var revealLine: Probe?
+    @State private var activeProbe: Probe?
+    @State private var showingPlan = false
     @State private var probeOrder: [Probe] = []
     @State private var focused = false
     @State private var missingSample = false
     @State private var arrivalDate: Date?
-    @State private var showingInfo = false
     @State private var revealed = false
 
     private var window: HistoryWindow { selection?.window ?? live }
@@ -144,22 +145,25 @@ private struct MachineSnapshot: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(spacing: 14) {
+                VStack(spacing: 12) {
                     if issue != nil || monitor.problem != nil || (loaded && !ready) {
                         notices.padding(.horizontal, 6)
                     }
-                    resources
-                    network
-                    if !probeOrder.isEmpty { lines }
-                    DisclosureGroup(isExpanded: $showingInfo) {
-                        serverInfo
-                    } label: {
-                        Text("服务器信息").font(.headline)
-                            .frame(minHeight: 48)
+                    VStack(spacing: 0) {
+                        resources
+                        network {
+                            withAnimation(transition) {
+                                showingPlan = true
+                                proxy.scrollTo(Block.plan, anchor: .top)
+                            }
+                        }
                     }
-                    .padding(.vertical, 4)
                     .metricGroup()
-                    .accessibilityIdentifier("serverInfo")
+                    if !probeOrder.isEmpty { lines.id(Block.lines) }
+                    MachinePlan(server: server, date: monitor.lastContact ?? .now, expanded: $showingPlan)
+                        .id(Block.plan)
+                    additional
+                    MachineInformation(server: server, metrics: active, inspecting: cursor != nil)
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 4)
@@ -169,15 +173,12 @@ private struct MachineSnapshot: View {
             }
             .onChange(of: expanded) { old, new in
                 guard let opened = new.subtracting(old).first else { return }
-                switch opened {
-                case .ping, .loss: break
-                default: withAnimation(transition) { proxy.scrollTo(opened) }
-                }
+                withAnimation(transition) { proxy.scrollTo(opened) }
             }
-            .onChange(of: revealLine) {
-                guard let probe = revealLine else { return }
-                revealLine = nil
-                withAnimation(transition) { proxy.scrollTo(probe, anchor: .top) }
+            .onChange(of: activeProbe) { before, after in
+                if before == nil, after != nil, focus == nil {
+                    withAnimation(transition) { proxy.scrollTo(Block.lines) }
+                }
             }
             .onChange(of: loaded, initial: true) {
                 guard loaded, !focused, let focus else { return }
@@ -190,10 +191,11 @@ private struct MachineSnapshot: View {
                         missingSample = true
                     }
                 }
-                proxy.scrollTo(focus.probe, anchor: .top)
+                activeProbe = focus.probe
+                proxy.scrollTo(Block.lines, anchor: .top)
             }
         }
-        .safeAreaBar(edge: typeSize.isAccessibilitySize ? .bottom : .top, spacing: 0) {
+        .safeAreaBar(edge: .top, spacing: 0) {
             controls.padding(.horizontal, 22)
         }
         .background {
@@ -209,9 +211,9 @@ private struct MachineSnapshot: View {
         .onChange(of: window.probes, initial: true) {
             // Use the list order on entry. A new reading must not move a
             // line out from under a gesture on its plot.
-            let current = server.probesByLoss.filter(window.probes.contains)
-            var order = current + window.probes.filter { !current.contains($0) }
+            var order = window.probes
             if let focus, !order.contains(focus.probe) { order.append(focus.probe) }
+            if let activeProbe, !order.contains(activeProbe) { self.activeProbe = nil }
             probeOrder = order
         }
         .onChange(of: period) { selection = nil; missingSample = false; focused = true; arrivalDate = nil }
@@ -271,10 +273,18 @@ private struct MachineSnapshot: View {
                     Image(systemName: !online ? "minus.circle.fill" : note == nil ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                         .foregroundStyle(!online ? Color.alertRed : note == nil ? Color.ocean : Color.amber)
                         .accessibilityHidden(true)
-                    Text(note ?? (online ? "在线" : "离线")).fixedSize(horizontal: false, vertical: true)
+                    let status = note ?? (online ? "在线" : "离线")
+                    let count = status.split(separator: "，").count
+                    ViewThatFits(in: .horizontal) {
+                        Text(status).fixedSize()
+                        Text(count > 1 ? "\(count) 项需关注" : status)
+                            .lineLimit(1).minimumScaleFactor(0.74)
+                    }
+                    .accessibilityLabel(status)
+                    .layoutPriority(1)
                     if loading {
                         ProgressView().controlSize(.small)
-                    } else if let last = window.latestDate, !online || !typeSize.isAccessibilitySize {
+                    } else if let last = window.latestDate, !typeSize.isAccessibilitySize && note == nil {
                         ViewThatFits(in: .horizontal) {
                             Text("\(Text(last, style: .relative))前上报")
                                 .foregroundStyle(.secondary).fixedSize(horizontal: !stacked, vertical: false)
@@ -293,7 +303,7 @@ private struct MachineSnapshot: View {
                 .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: true)
         }
         .font(.subheadline.weight(.medium))
-        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
     }
 
     private var axis: some View {
@@ -384,101 +394,87 @@ private struct MachineSnapshot: View {
     // MARK: Processor and storage
 
     private var resources: some View {
-        VStack(spacing: 0) {
-            VStack(spacing: 0) {
-                metricButton(.cpu, note: server.cores.map { Format.decimal($0, digits: 0) + " 核" }) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Text("CPU").font(.headline)
-                            if !typeSize.isAccessibilitySize, let cores = server.cores {
-                                Text(Format.decimal(cores, digits: 0) + " 核")
-                                    .font(.subheadline).foregroundStyle(.secondary)
-                            }
-                            Spacer(minLength: 4)
-                            number(.cpu, font: .title2)
-                            disclosure(.cpu)
-                        }
-                        if typeSize.isAccessibilitySize, let cores = server.cores {
-                            Text(Format.decimal(cores, digits: 0) + " 核")
-                                .font(.subheadline).foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                if isOpen(.cpu) {
-                    chart(.cpu)
-                } else if loading || hasTrend(.cpu) {
-                    scrubArea {
-                        trace(.cpu)
-                    }
-                    .frame(height: wide ? 52 : 70)
-                    axis.padding(.trailing, compactInset).padding(.top, 2)
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+                             : AnyLayout(HStackLayout(alignment: .top, spacing: 14))
+        return VStack(spacing: 6) {
+            layout {
+                ForEach(Metric.resources.indices, id: \.self) { index in
+                    let item = Metric.resources[index]
+                    resource(item, index: index)
                 }
             }
-            .padding(.bottom, 10)
-            .id(Metric.cpu)
-            Divider()
-            storage(.memory, used: .ram_used, total: .ram_total)
-            Divider()
-            storage(.disk, used: .disk_used, total: .disk_total)
+            if loading || Metric.resources.contains(where: hasTrend) {
+                let traces = Metric.resources.enumerated().map { index, item in
+                    SharedPlot.Series(index: index, values: window.trends[item])
+                }
+                scrubArea {
+                    SharedPlot(series: traces, domain: window.domain, maximum: 100,
+                               cursor: cursor?.date, latest: window.latestDate)
+                }
+                .frame(height: wide ? 46 : 55)
+                if probeOrder.isEmpty { axis.padding(.trailing, compactInset) }
+            }
+            ForEach(Metric.resources, id: \.self) { item in
+                if isOpen(item) {
+                    VStack(spacing: 0) {
+                        Divider().padding(.top, 6)
+                        if let text = freeSpace(item) {
+                            Text(text).font(.footnote).foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
+                        }
+                        chart(item, heading: item.title(in: dashboard))
+                    }
+                    .id(item)
+                }
+            }
         }
-        .padding(.top, 6)
-        .padding(.bottom, 4)
-        .metricGroup()
+        .padding(.top, 12)
     }
 
-    private func storage(_ item: Metric, used: Measurements.Field, total: Measurements.Field) -> some View {
-        let detail = capacity(used, total)
-        let percent = active.value(item)
-        let color = item.needsAttention(percent) ? Color.amber : Color.gauge
-        let remaining: String? = {
-            guard let used = active[used], let total = active[total], total > 0, total >= used else { return nil }
-            return "可用 " + Format.bytes((total - used) * 1048576)
-        }()
-        return VStack(alignment: .leading, spacing: 4) {
-            metricButton(item, note: [detail, remaining].compactMap { $0 }.joined(separator: "，")) {
-                VStack(alignment: .leading, spacing: 9) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(item.title(in: dashboard)).font(.headline)
-                        if !stacked, let detail {
-                            Text(detail).foregroundStyle(.secondary).font(.subheadline)
-                                .lineLimit(1).minimumScaleFactor(0.82)
-                        }
-                        Spacer(minLength: 4)
-                        number(item)
-                        disclosure(item)
-                    }
-                    if stacked, let detail {
-                        Text(detail).font(.subheadline).foregroundStyle(.secondary)
-                    }
-                    if let percent {
-                        Meter(percent: percent, color: color)
-                            .transaction { if cursor != nil { $0.disablesAnimations = true } }
-                    } else {
-                        Capsule().fill(.quaternary).frame(height: 6)
-                    }
-                }
-            }
-            if isOpen(item) {
-                if let remaining { Text(remaining).font(.subheadline).foregroundStyle(.secondary) }
-                chart(item)
-            }
+    private func freeSpace(_ key: Metric) -> String? {
+        guard key != .cpu,
+              let used = active[key == .memory ? .ram_used : .disk_used],
+              let total = active[key == .memory ? .ram_total : .disk_total], total > 0, used <= total else { return nil }
+        return "可用 " + Format.bytes((total - used) * 1048576)
+    }
+
+    private func resource(_ item: Metric, index: Int) -> some View {
+        let detail: String? = switch item {
+        case .cpu: server.cores.map { Format.decimal($0, digits: 0) + " 核" }
+        case .memory: capacity(.ram_used, .ram_total)
+        default: capacity(.disk_used, .disk_total)
         }
-        .padding(.vertical, 10)
-        .id(item)
+        let note = [detail, freeSpace(item)].compactMap { $0 }.joined(separator: "，")
+        return metricButton(item, note: note) {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 4) {
+                    TraceKey(index: index)
+                    Text(item.title(in: dashboard)).font(.subheadline.weight(.semibold))
+                    Spacer(minLength: 1)
+                    disclosure(item)
+                }
+                number(item, font: .title3)
+                if let value = active.value(item) {
+                    Meter(percent: value, height: 5)
+                        .transaction { if cursor != nil { $0.disablesAnimations = true } }
+                } else { Capsule().fill(.quaternary).frame(height: 5) }
+                Text(detail ?? "—").font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                    .lineLimit(stacked ? nil : 1).minimumScaleFactor(0.72)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 
     // MARK: One time scale for both directions
 
-    private var network: some View {
-        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
-                             : AnyLayout(HStackLayout(alignment: .top, spacing: 16))
-        return VStack(alignment: .leading, spacing: 8) {
+    private func network(jump: @escaping () -> Void) -> some View {
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5))
+                             : AnyLayout(HStackLayout(spacing: 12))
+        return VStack(alignment: .leading, spacing: 0) {
             layout {
                 direction(.download)
-                if !stacked { Divider() }
                 direction(.upload)
             }
-            .fixedSize(horizontal: false, vertical: true)
             if loading || hasTrend(.upload) || hasTrend(.download) {
                 scrubArea {
                     VStack(spacing: 0) {
@@ -487,188 +483,277 @@ private struct MachineSnapshot: View {
                         trace(.download, flipped: true)
                     }
                 }
-                .frame(height: wide ? 58 : 78)
+                .frame(height: wide ? 42 : 46)
+                .padding(.bottom, 5)
             }
-            chart(.download, heading: "下载")
-                .id(Metric.download)
-            chart(.upload, heading: "上传")
-                .id(Metric.upload)
+            chart(.download, heading: "下载").id(Metric.download)
+            chart(.upload, heading: "上传").id(Metric.upload)
+            if server.plan.limit != nil || server.plan.expiry != nil {
+                Divider()
+                Button(action: jump) {
+                    layout {
+                        if server.plan.showsTraffic {
+                            Text(server.balanceLabel).foregroundStyle(server.balanceTint)
+                        }
+                        if !stacked { Spacer(minLength: 0) }
+                        if server.plan.showsExpiry {
+                            Text(server.plan.countdown(at: monitor.lastContact ?? .now))
+                                .foregroundStyle(server.plan.expiryTint(at: monitor.lastContact ?? .now))
+                        }
+                        DisclosureArrow()
+                    }
+                    .font(.subheadline.weight(.medium)).monospacedDigit()
+                    .lineLimit(stacked ? nil : 1).minimumScaleFactor(0.75)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("planShortcut")
+            }
         }
-        .padding(.vertical, 15)
-        .metricGroup()
+        .padding(.bottom, 3)
     }
 
     private func direction(_ item: Metric) -> some View {
         let down = item == .download
         return metricButton(item) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 5) {
-                    Image(systemName: down ? "arrow.down.circle.fill" : "arrow.up.circle.fill")
-                        .foregroundStyle(item.tint)
-                    Text(down ? "下载" : "上传").font(.subheadline.weight(.medium))
-                    Spacer(minLength: 2)
-                    disclosure(item)
-                }
-                let rate = Format.speed(active.value(item))
-                let unavailable = cursor != nil && active.value(item) == nil
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(unavailable ? "无记录" : rate.value)
-                        .font(.system(.title2, design: .rounded, weight: .bold)).monospacedDigit()
-                    Text(rate.unit).font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
-                }
-                .lineLimit(1).minimumScaleFactor(0.78)
+            HStack(spacing: 5) {
+                Image(systemName: down ? "arrow.down.circle.fill" : "arrow.up.circle.fill")
+                    .foregroundStyle(item.tint)
+                Text(reading(item)).monospacedDigit()
+                    .font(.system(.headline, design: .rounded, weight: .semibold))
+                    .lineLimit(stacked ? nil : 1).minimumScaleFactor(0.78)
+                Spacer(minLength: 0)
+                disclosure(item)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
     // MARK: Lines
 
     private var lines: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 0) {
+        let traces = probeOrder.enumerated().map { index, probe in
+            SharedPlot.Series(index: index, values: window.trends[.ping(probe)], loss: window.trends[.loss(probe)])
+        }
+        let range = window.latencyRange
+        return VStack(alignment: .leading, spacing: 0) {
+            if let focus, let interval = focus.interval,
+               missingSample || (arrivalDate != nil && arrivalDate == cursor?.date) {
+                originalSample(focus, interval: interval)
+                Divider()
+            }
+            HStack(spacing: 4) {
                 Text("线路").font(.headline).foregroundStyle(.primary)
+                if !stacked, let range {
+                    Text(Format.decimal(range.lowerBound) + "–" + Format.decimal(range.upperBound) + " ms")
+                        .font(.caption.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.75)
+                }
                 Spacer()
                 if !stacked {
                     Text("延迟").frame(width: 92, alignment: .trailing)
-                    Text("丢包").frame(width: 65, alignment: .trailing)
-                    Spacer().frame(width: 24)
+                    Text("丢包率").frame(width: 66, alignment: .trailing)
                 }
             }
             .font(.footnote.weight(.medium)).foregroundStyle(.secondary)
-            .frame(minHeight: 40)
+            .frame(minHeight: 34)
             .accessibilityAddTraits(.isHeader)
-            ForEach(probeOrder, id: \.self) { probe in
+
+            ForEach(probeOrder.indices, id: \.self) { index in
+                let probe = probeOrder[index]
                 Divider()
-                line(probe).id(probe)
+                route(probe, index: index)
+            }
+
+            if loading || probeOrder.contains(where: { hasTrend(.ping($0)) || hasTrend(.loss($0)) }) {
+                scrubArea {
+                    SharedPlot(series: traces, domain: window.domain, maximum: range?.upperBound ?? 1,
+                               minimum: range?.lowerBound ?? 0,
+                               cursor: cursor?.date, latest: window.latestDate,
+                               focused: activeProbe.flatMap { probeOrder.firstIndex(of: $0) }, showsLoss: true)
+                }
+                .frame(height: (wide ? 70 : 82) + CGFloat(probeOrder.count) * 10)
+                .padding(.top, 4)
+                axis.padding(.trailing, compactInset)
+            }
+            if let probe = activeProbe {
+                routeStats(probe)
+                    .transition(.opacity)
             }
         }
-        .padding(.vertical, 6)
+        .padding(.top, 5)
+        .padding(.bottom, 12)
         .metricGroup()
     }
 
-    private func line(_ probe: Probe) -> some View {
+    private func route(_ probe: Probe, index: Int) -> some View {
         let ping = Metric.ping(probe)
         let loss = Metric.loss(probe)
         let name = dashboard.name(for: probe)
-        let readings = [ping, loss].filter(hasTrend)
-        let open = readings.contains(where: isOpen)
+        let open = activeProbe == probe
         let elevated = cursor == nil && rises[probe] != nil
-        let note = [elevated ? "延迟升高" : nil, "延迟 " + reading(ping), "丢包 " + reading(loss)]
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5))
+                             : AnyLayout(HStackLayout(spacing: 4))
+        let note = [elevated ? "延迟升高" : nil, "延迟 " + reading(ping), "丢包率 " + reading(loss)]
             .compactMap { $0 }.joined(separator: "，")
-        return VStack(alignment: .leading, spacing: 0) {
-            if let focus, focus.probe == probe, let interval = focus.interval,
-               missingSample || (arrivalDate != nil && arrivalDate == cursor?.date) {
-                originalSample(focus, interval: interval)
+        let label = layout {
+            HStack(spacing: 7) {
+                TraceKey(index: index)
+                Text(name).font(.subheadline.weight(open ? .bold : .medium))
+                    .foregroundStyle(open ? TraceKey.color(index) : Color.primary)
+                    .lineLimit(stacked || open ? nil : 1).truncationMode(.middle)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            let row = lineSummary(probe, name: name, elevated: elevated, open: open,
-                                  expandable: !readings.isEmpty)
-            Group {
-                if readings.isEmpty {
-                    row.accessibilityElement(children: .ignore)
-                } else {
-                    Button {
-                        // The expanded charts change the scrollable height.
-                        // Reveal the row against the resulting content bounds.
-                        withAnimation(transition, completionCriteria: .removed) {
-                            if open { expanded.subtract(readings) }
-                            else { expanded.formUnion(readings) }
-                        } completion: {
-                            if !open && !expanded.isDisjoint(with: readings) { revealLine = probe }
-                        }
-                    } label: { row }
-                    .buttonStyle(.plain)
-                    .accessibilityHint(open ? "收起这条线路" : "同时展开延迟和丢包趋势")
-                }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 3) {
+                if stacked { Text("延迟").foregroundStyle(.secondary) }
+                if elevated { Image(systemName: "arrow.up.right").font(.caption.bold()) }
+                Text(reading(ping))
             }
-            .accessibilityIdentifier("route-" + probe.rawValue)
-            .accessibilityLabel(name)
-            .accessibilityValue(note + (open ? "，已展开" : ""))
-            if open {
-                if let median = rises[probe]?.median {
-                    Text("近 \(dashboard.window.hours) 小时通常为 " + Format.metric(ping, median))
-                        .font(.footnote).foregroundStyle(.secondary)
-                        .accessibilityIdentifier("latencyBaseline-" + probe.rawValue)
-                }
-                ForEach(readings, id: \.self) { item in
-                    VStack(spacing: 0) {
-                        metricButton(item) {
-                            HStack(spacing: 6) {
-                                Text(item == ping ? "延迟" : "丢包率").font(.subheadline.weight(.medium))
-                                Spacer()
-                                if cursor != nil { number(item, font: .subheadline) }
-                                disclosure(item)
+            .foregroundStyle(fullLoss(ping) ? Color.alertRed : elevated ? Color.amber : Color.primary)
+            .frame(width: stacked ? nil : 92, alignment: .trailing)
+            HStack(spacing: 3) {
+                if stacked { Text("丢包率") }
+                Text(reading(loss))
+            }
+            .foregroundStyle(fullLoss(loss) ? Color.alertRed : loss.needsAttention(active.value(loss)) ? Color.amber : Color.secondary)
+            .frame(width: stacked ? nil : 66, alignment: .trailing)
+        }
+        .font(.system(.subheadline, design: .rounded, weight: .semibold))
+        .monospacedDigit().lineLimit(stacked ? nil : 1).minimumScaleFactor(0.8)
+        .padding(.vertical, 5)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .contentShape(.rect)
+        return Group {
+            if hasTrend(ping) || hasTrend(loss) {
+                Button {
+                    withAnimation(transition) { activeProbe = open ? nil : probe }
+                } label: { label }
+                .buttonStyle(.plain)
+                .accessibilityHint(open ? "显示全部线路" : "突出这条线路并查看统计")
+                .accessibilityAddTraits(open ? .isSelected : [])
+                .accessibilityAdjustableAction(adjustSelection)
+            } else {
+                label.accessibilityElement(children: .ignore)
+            }
+        }
+        .accessibilityIdentifier("route-" + probe.rawValue)
+        .accessibilityLabel(name)
+        .accessibilityValue(note)
+    }
+
+    private func routeStats(_ probe: Probe) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            if let median = rises[probe]?.median {
+                Text("近 \(dashboard.window.hours) 小时通常为 " + Format.metric(.ping(probe), median))
+                    .foregroundStyle(.secondary).accessibilityIdentifier("latencyBaseline-" + probe.rawValue)
+            }
+            if let trend = window.trends[.ping(probe)], let stats = trend.latencyDistribution {
+                let median = Format.metric(.ping(probe), stats.median)
+                let p95 = Format.metric(.ping(probe), stats.p95)
+                Text("中位 \(median)    P95 \(p95)    \(trend.points.count) 次采样")
+                    .foregroundStyle(.secondary).accessibilityIdentifier("latencyDistribution")
+            }
+            ForEach([Metric.ping(probe), .loss(probe)], id: \.self) { item in
+                if let trend = window.trends[item], let peak = trend.peak {
+                    let name = item == .ping(probe) ? "延迟" : "丢包"
+                    let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+                                         : AnyLayout(HStackLayout(spacing: 5))
+                    layout {
+                        Text("平均" + name + " " + Format.metric(item, trend.mean)).foregroundStyle(.secondary)
+                        if !stacked { Spacer(minLength: 0) }
+                        if trend.points.contains(where: { $0.value != peak.value }) {
+                            Button {
+                                select(window.samples.first { $0.date == peak.date })
+                            } label: {
+                                Label("峰值 " + Format.metric(item, peak.value), systemImage: "scope")
+                                    .frame(minHeight: 44).contentShape(.rect)
                             }
+                            .accessibilityLabel(name + "峰值 " + Format.metric(item, peak.value))
+                            .accessibilityIdentifier("peak-" + item.title(in: dashboard))
+                        } else {
+                            Text("\(trend.points.count) 次采样").foregroundStyle(.secondary)
                         }
-                        chart(item)
                     }
-                    .id(item)
                 }
             }
+        }
+        .font(.footnote.monospacedDigit()).padding(.top, 10)
+    }
+
+    private func adjustSelection(_ direction: AccessibilityAdjustmentDirection) {
+        guard let last = window.samples.indices.last else { return }
+        let index = cursor.flatMap { point in window.samples.firstIndex { $0.date == point.date } } ?? last
+        switch direction {
+        case .increment where index == last:
+            select(nil)
+        case .increment, .decrement:
+            let next = direction == .increment ? index + 1 : max(0, index - 1)
+            select(window.samples[next])
+        @unknown default: break
         }
     }
 
-    private func lineSummary(_ probe: Probe, name: String, elevated: Bool, open: Bool,
-                             expandable: Bool) -> some View {
-        let ping = Metric.ping(probe)
-        let loss = Metric.loss(probe)
-        let delay = active.value(ping)
-        // Hold a shared scale throughout the selected period, including when
-        // the cursor lands on a different report with a different slowest line.
-        let latestPeak = probeOrder.compactMap { window.latest.value(.ping($0)) }.max() ?? 0
-        let maxDelay = TrendScale(metric: ping, peak: max(200, latestPeak, window.maximum(for: ping))).maximum
-        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
-                             : AnyLayout(HStackLayout(spacing: 0))
-        return HStack(spacing: 8) {
-            layout {
-                VStack(alignment: .leading, spacing: 7) {
-                    Text(name).font(.subheadline.weight(.medium))
-                        .fixedSize(horizontal: false, vertical: true)
-                    if probeOrder.count > 1 {
-                        if let delay {
-                            Meter(percent: 100 * delay / maxDelay, color: elevated ? .amber : .gauge)
-                                .transaction { if cursor != nil { $0.disablesAnimations = true } }
-                        } else {
-                            Color.clear.frame(height: 6)
+    // MARK: Activity
+
+    private var additional: some View {
+        Group {
+            activity("负载与进程", symbol: "cpu", id: "workload",
+                     rows: [[.load1, .load5, .load15], [.processes, .tcp, .udp], [.swap]])
+            activity("磁盘读写", symbol: "internaldrive", id: "diskActivity",
+                     rows: [[.readBytes, .writeBytes], [.reads, .writes], [.wait, .utilization]])
+        }
+    }
+
+    @ViewBuilder private func activity(_ title: String, symbol: String, id: String,
+                                        rows: [[AdditionalReading]]) -> some View {
+        let available = rows.map { row in row.filter { item in
+            server.metrics.reading(item) != nil || hasTrend(.extra(item))
+        } }.filter { !$0.isEmpty }
+        if !available.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                MachineHeader(title, symbol: symbol, id: id)
+                ForEach(available, id: \.self) { row in
+                    Divider()
+                    let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                                         : AnyLayout(HStackLayout(alignment: .top, spacing: 10))
+                    layout {
+                        ForEach(row, id: \.self) { item in
+                            let metric = Metric.extra(item)
+                            metricButton(metric) {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack(spacing: 4) {
+                                        Text(item.title).font(.footnote).foregroundStyle(.secondary)
+                                        Spacer(minLength: 0)
+                                        disclosure(metric)
+                                    }
+                                    HStack(spacing: 8) {
+                                        number(metric, font: .headline)
+                                        if item == .swap, let detail = capacity(.swap_used, .swap_total) {
+                                            Text(detail).font(.footnote).foregroundStyle(.secondary)
+                                        }
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
+                    }
+                    ForEach(row, id: \.self) { item in
+                        if isOpen(.extra(item)) {
+                            chart(.extra(item), heading: item.title).id(Metric.extra(item))
                         }
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                let values = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5))
-                                                         : AnyLayout(HStackLayout(spacing: 0))
-                values {
-                    HStack(spacing: 2) {
-                        if stacked { Text("延迟 ").foregroundStyle(.secondary) }
-                        if elevated { Image(systemName: "arrow.up.right").font(.caption.bold()) }
-                        Text(reading(ping))
-                    }
-                    .foregroundStyle(fullLoss(ping) ? Color.alertRed : elevated ? Color.amber : Color.primary)
-                    .frame(width: stacked ? nil : 92, alignment: .trailing)
-                    HStack(spacing: 2) {
-                        if stacked { Text("丢包 ") }
-                        Text(reading(loss))
-                    }
-                    .padding(.leading, stacked && !typeSize.isAccessibilitySize ? 12 : 0)
-                    .foregroundStyle(fullLoss(loss) ? Color.alertRed : loss.needsAttention(active.value(loss)) ? Color.amber : Color.secondary)
-                    .frame(width: stacked ? nil : 65, alignment: .trailing)
-                }
-                .font(.system(.subheadline, design: .rounded, weight: .semibold))
-                .monospacedDigit().lineLimit(typeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.76)
             }
-            Image(systemName: "chevron.down")
-                .font(.caption.weight(.semibold)).foregroundStyle(open ? Color.pulse : Color.secondary)
-                .rotationEffect(.degrees(open ? 180 : 0)).opacity(expandable ? 1 : 0)
-                .frame(width: 16)
+            .padding(.vertical, 15)
+            .metricGroup()
         }
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-        .contentShape(.rect)
     }
 
     // MARK: Shared inspection and disclosure
 
     private func hasTrend(_ item: Metric) -> Bool {
-        ready && window.trends[item]?.points.isEmpty == false
+        guard ready else { return false }
+        if case .extra = item { return window.samples.contains { $0.metrics.value(item) != nil } }
+        return window.trends[item]?.points.isEmpty == false
     }
 
     private func isOpen(_ item: Metric) -> Bool {
@@ -683,7 +768,8 @@ private struct MachineSnapshot: View {
 
     private func reading(_ item: Metric) -> String {
         if case .ping = item, fullLoss(item) { return "全丢包" }
-        let value = active.value(item)
+        var value = active.value(item)
+        if case .extra = item, cursor == nil, value == nil { value = server.metrics.value(item) }
         if cursor != nil && value == nil { return "无记录" }
         return Format.metric(item, value)
     }
@@ -728,18 +814,7 @@ private struct MachineSnapshot: View {
                     .accessibilityLabel(name)
                     .accessibilityValue(detail)
                     .accessibilityHint(open ? "收起趋势图" : "展开趋势图，上下轻扫切换采样")
-                    .accessibilityAdjustableAction { direction in
-                        guard let last = window.samples.indices.last else { return }
-                        let index = cursor.flatMap { point in window.samples.firstIndex { $0.date == point.date } } ?? last
-                        switch direction {
-                        case .increment where index == last:
-                            select(nil)
-                        case .increment, .decrement:
-                            let next = direction == .increment ? index + 1 : max(0, index - 1)
-                            select(window.samples[next])
-                        @unknown default: break
-                        }
-                    }
+                    .accessibilityAdjustableAction(adjustSelection)
             } else {
                 label.accessibilityElement(children: .ignore)
                     .accessibilityLabel(name)
@@ -780,7 +855,8 @@ private struct MachineSnapshot: View {
     }
 
     @ViewBuilder private func chart(_ item: Metric, heading: String? = nil) -> some View {
-        if isOpen(item), let trend = window.trends[item] {
+        if isOpen(item) {
+            let trend = window.trends[item] ?? Trend(samples: window.samples, metric: item)
             VStack(alignment: .leading, spacing: 0) {
                 if let heading {
                     HStack {
@@ -803,39 +879,10 @@ private struct MachineSnapshot: View {
         }
     }
 
-    private var serverInfo: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            LabeledContent("名称", value: server.name)
-            if !server.subtitle.isEmpty { LabeledContent("位置", value: server.subtitle) }
-            if let os = server.os { LabeledContent("系统", value: os) }
-            if let arch = server.arch { LabeledContent("架构", value: arch) }
-            if let cpu = server.cpuModel { LabeledContent("处理器", value: cpu) }
-            if let total = server.metrics[.net_tx_monthly] {
-                LabeledContent("本月上传", value: Format.bytes(total))
-            }
-            if let total = server.metrics[.net_rx_monthly] {
-                LabeledContent("本月下载", value: Format.bytes(total))
-            }
-            if let disk = server.metrics.diskIO {
-                if let read = disk.read { LabeledContent("磁盘读取", value: Activity.io.formatted(read)) }
-                if let write = disk.write { LabeledContent("磁盘写入", value: Activity.io.formatted(write)) }
-                if let wait = disk.wait { LabeledContent("磁盘等待", value: Activity.wait.formatted(wait)) }
-            }
-            if let tcp = server.metrics[.tcp_conn] { LabeledContent("TCP 连接", value: Activity.tcp.formatted(tcp)) }
-            if let udp = server.metrics[.udp_conn] { LabeledContent("UDP 连接", value: Activity.udp.formatted(udp)) }
-            if let count = server.metrics[.processes] { LabeledContent("进程数", value: Format.decimal(count)) }
-            if let boot = server.bootedAt, let last = server.lastUpdated, last >= boot {
-                LabeledContent("运行时长", value: Format.uptime(since: boot, at: last))
-            }
-            if let last = server.lastUpdated {
-                LabeledContent("上次上报", value: last.formatted(date: .numeric, time: .standard))
-            }
-        }
-        .padding(.vertical, 14)
-    }
+
 }
 
-private extension View {
+extension View {
     func metricGroup() -> some View {
         padding(.horizontal, 16)
             .frame(maxWidth: .infinity, alignment: .leading)

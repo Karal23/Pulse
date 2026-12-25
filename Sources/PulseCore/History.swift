@@ -79,9 +79,11 @@ package struct TrendScale: Sendable {
             }
         }
         divisor = scale
-        unit = metric.isSpeed ? " " + units[index] : (metric.isPercentage ? "%" : " ms")
+        if metric.isSpeed { unit = " " + units[index] }
+        else if case .extra(let reading) = metric { unit = reading.unit }
+        else { unit = metric.isPercentage ? "%" : " ms" }
         let height: Double
-        if metric == .memory || metric == .disk || (metric.isPercentage && peak >= 50) {
+        if peak <= 100 && (metric == .memory || metric == .disk || (metric.isPercentage && peak >= 50)) {
             height = 100
         } else {
             let value = max(peak / scale, metric.isSpeed && index == 0 ? 4 : 1)
@@ -101,6 +103,7 @@ package struct HistoryWindow: Sendable {
     package let domain: ClosedRange<Date>
     package let probes: [Probe]
     package let trends: [Metric: Trend]
+    package let latencyRange: ClosedRange<Double>?
     package let latest: Measurements
     package let latestDate: Date?
 
@@ -134,14 +137,27 @@ package struct HistoryWindow: Sendable {
         self.probes = probes
         let metrics = Metric.resources + [.upload, .download]
             + probes.flatMap { [Metric.ping($0), .loss($0)] }
-        trends = Dictionary(uniqueKeysWithValues: metrics.map {
+        let trends = Dictionary(uniqueKeysWithValues: metrics.map {
             ($0, Trend(samples: rows, metric: $0, liveDate: liveDate))
         })
+        self.trends = trends
+        // Close-valued probes need a shared range around their observations.
+        // Round outwards and keep it fixed during inspection.
+        let pings = probes.compactMap { trends[.ping($0)] }
+        if let low = pings.compactMap({ $0.points.lazy.map(\.value).min() }).min(),
+           let high = pings.compactMap({ $0.peak?.value }).max() {
+            let padding = max(5, (high - low) / 10)
+            let lower = max(0, floor((low - padding) / 10) * 10)
+            latencyRange = lower...(ceil((high + padding) / 10) * 10)
+        } else {
+            latencyRange = nil
+        }
     }
 
     package func maximum(for metric: Metric) -> Double {
         let metrics: [Metric]
         switch metric {
+        case .extra: metrics = [metric]
         case .cpu, .memory, .disk: return 100
         case .download, .upload: metrics = [.download, .upload]
         case .ping: metrics = probes.map(Metric.ping)

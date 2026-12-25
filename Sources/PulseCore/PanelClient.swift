@@ -18,7 +18,7 @@ package struct PanelClient: Sendable {
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.timeoutIntervalForResource = 30
-        configuration.httpAdditionalHeaders = ["User-Agent": "Pulse/2.0"]
+        configuration.httpAdditionalHeaders = ["User-Agent": "Pulse/4.0"]
         session = URLSession(configuration: configuration, delegate: NoRedirect(), delegateQueue: nil)
     }
 

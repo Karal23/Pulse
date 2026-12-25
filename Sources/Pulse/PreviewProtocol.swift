@@ -1,5 +1,6 @@
 #if DEBUG && targetEnvironment(simulator)
 import Foundation
+import PulseCore
 
 // The isolated simulator has no network. Exercise URLSession and the real decoders
 // with synthetic responses, including a panel that requires a read-only password.
@@ -37,7 +38,7 @@ final class PreviewProtocol: URLProtocol {
         case "denied.test": code = 403
         case "offline.test": code = 503
         case "pulse.test", "private.test", "quiet.test", "slow.test", "live.test", "healthy.test",
-             "fleet.test", "forty.test", "outage.test", "sparse.test", "one.test":
+             "fleet.test", "forty.test", "outage.test", "sparse.test", "one.test", "change.test":
             code = 200
             let dashboard = Self.dashboard(now, host: host)
             if url.path.hasSuffix("/api/servers") {
@@ -66,7 +67,7 @@ final class PreviewProtocol: URLProtocol {
     private static func dashboard(_ now: Double, host: String?) -> [String: Any] {
         let live = host == "live.test"
         let quiet = host == "quiet.test"
-        let healthy = host == "healthy.test" || host == "one.test"
+        let healthy = host == "healthy.test" || host == "one.test" || host == "change.test"
         let nodes = [
             ("Tokyo Edge", "JP", "生产", 23.6, 47.0, 36),
             ("新加坡中转", "SG", "边缘", 8.2, 26.0, 58),
@@ -87,15 +88,38 @@ final class PreviewProtocol: URLProtocol {
                 "net_rx_monthly": 83054370000, "net_tx_monthly": 35387410362, "processes": 188,
                 "tcp_conn": 227, "udp_conn": 6
             ]
+            if !quiet && host != "one.test" {
+                Self.addPlan(&row, index: index, now: now)
+                row["load_avg"] = "\(0.2 + Double(index) / 4) 0.74 0.3"
+                row["net_rx"] = 240_000_000_000 + index * 113_000_000_000
+                row["net_tx"] = 80_000_000_000 + index * 214_000_000_000
+                row["ip_v4"] = "1"
+                row["ip_v6"] = index % 2 == 0 ? "1" : "0"
+                row["kernel_version"] = "6.12.15"
+                row["agent_version"] = "1.4"
+                row["interface"] = "eth0"
+                row["ping_mode"] = "tcp"
+                row["connection_mode"] = "auto"
+                row["report_interval"] = 60
+                row["wss_report_interval"] = 2
+                row["collect_interval"] = 5
+                row["swap_total"] = index == 1 ? 0 : 2048
+                row["swap_used"] = index == 1 ? 0 : 52 + index * 110
+                if index == 0 { row["gpu_info"] = [["name": "Example GPU", "temperature": 54, "utilization": 21]] }
+            }
             if !quiet {
                 row["tcp_conn"] = 93 + (index * 227 % 801)
                 row["udp_conn"] = index * 7 % 25
                 if index != 5 {
                     row["disk"] = ["read_iops": 4 + index * 72, "write_iops": 6 + index * 29,
-                                   "await_ms": index == 1 ? 17.25 : Double(index) * 0.14 + 0.25]
+                                   "read_bps": index * 32768, "write_bps": (index + 2) * 61373,
+                                   "util": index * 11 + 2, "await_ms": index == 1 ? 17.25 : Double(index) * 0.14 + 0.25]
                 }
                 row["ping_ct"] = node.5
                 row["loss_ct"] = index == 3 && !healthy ? 8 : 0
+                if host == "change.test", index == 0 {
+                    row["loss_ct"] = Int(now / 4).isMultiple(of: 2) ? 8 : 0
+                }
                 row["ping_cu"] = node.5 + 11
                 row["loss_cu"] = 0
                 row["ping_cm"] = false
@@ -144,6 +168,10 @@ final class PreviewProtocol: URLProtocol {
         if host == "fleet.test" || host == "forty.test" {
             return variedPanel(servers, now: now, large: host == "forty.test")
         }
+        if host == "change.test" {
+            let title = Int(now / 4).isMultiple(of: 2) ? "华东电信跨地区晚高峰骨干网回程测试线路" : "电信"
+            return ["servers": servers, "sysConfig": ["custom_ct_name": title]]
+        }
         if live {
             return ["servers": servers, "sysConfig": ["custom_ct_name": "华东电信骨干线路",
                     "custom_cu_name": "华南联通一号线路", "node_1_name": "华北多线接入节点"]]
@@ -151,6 +179,26 @@ final class PreviewProtocol: URLProtocol {
         return ["servers": servers, "sysConfig": ["custom_ct_name": "电信", "custom_cu_name": "联通"]]
     }
 
+
+    private static func addPlan(_ row: inout [String: Any], index: Int, now: Double) {
+        let offsets: [Int?] = [16, 3, 62, 0, -2, nil, 205]
+        if let days = offsets[index] {
+            let calendar = ServicePlan.calendar
+            let date = calendar.date(byAdding: .day, value: days, to: Date(timeIntervalSince1970: now))!
+            let bits = calendar.dateComponents([.year, .month, .day], from: date)
+            row["expire_date"] = String(format: "%04d-%02d-%02d", bits.year!, bits.month!, bits.day!)
+        }
+        row["traffic_limit"] = ["200","80","500","128","120","", "1000"][index]
+        row["traffic_calc_type"] = ["total","dl","ul","max","total","total","dl"][index]
+        row["reset_day"] = index + 1
+        row["auto_renewal"] = index == 2 ? "1" : "0"
+        row["billing_cycle"] = index == 0 ? "year" : "month"
+        row["price"] = index == 0 ? "49.9" : "8.2"
+        row["currency"] = index == 0 ? "$" : "¥"
+        let delta = [-12,0,8,-4,16,-8,0][index] * 1073741824
+        row["net_rx_monthly"] = 83054370000 + delta
+        row["net_tx_monthly"] = 35387410362 + delta
+    }
 
     private static func clearAfterLastReport(_ row: inout [String: Any]) {
         guard let last = row["last_updated"] as? Double else { return }
@@ -248,6 +296,18 @@ final class PreviewProtocol: URLProtocol {
                 "ping_ct": Double(latest["ping_ct"] as? Int ?? 36) + wave, "loss_ct": i % 23 == 0 ? 8 : 0,
                 "ping_cu": Double(latest["ping_cu"] as? Int ?? 54) - wave, "loss_cu": 0
             ]
+            row["processes"] = 50 + i
+            row["tcp_conn"] = 120 + i * 3
+            row["udp_conn"] = 8 + i % 7
+            row["load_avg"] = "\(0.15 + cpu / 100) 0.18 0.24"
+            row["disk_read_bps"] = 23600 * x
+            row["disk_write_bps"] = 12300 * (119 - x)
+            row["disk_read_iops"] = 5 + i % 9
+            row["disk_write_iops"] = 10 + i % 7
+            row["disk_await_ms"] = 2.2
+            row["disk_util"] = 8 + i % 11
+            row["swap_total"] = latest["swap_total"]
+            row["swap_used"] = latest["swap_used"]
             // The varied fleet has different capacities and probe assignments.
             if let total = latest["ram_total"] as? Int, let used = latest["ram_used"] as? Int {
                 row["ram_total"] = total

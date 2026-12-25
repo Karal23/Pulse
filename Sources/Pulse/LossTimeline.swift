@@ -5,7 +5,6 @@ import PulseCore
 struct LossTimeline: View {
     let survey: LineSurvey
     let index: Int?
-    let onEditingChanged: (Bool) -> Void
     let select: (Int) -> Void
 
     var body: some View {
@@ -41,7 +40,7 @@ struct LossTimeline: View {
             }
             .contentShape(.rect)
             .onTapGesture { point in move(point.x, width: bounds.size.width) }
-            .gesture(ScrubGesture(onEditingChanged: onEditingChanged) { x in move(x, width: bounds.size.width) })
+            .gesture(ScrubGesture { x in move(x, width: bounds.size.width) })
         }
         .frame(height: 54)
         .accessibilityElement(children: .ignore)
@@ -66,7 +65,7 @@ struct LossTimeline: View {
 }
 
 private enum SampleState: String, CaseIterable {
-    case clear = "无丢包", loss = "丢包", full = "有全丢包", missing = "缺测"
+    case clear = "无丢包", loss = "丢包", full = "全丢包", missing = "缺测"
 
     var color: Color {
         switch self {
@@ -79,7 +78,7 @@ private enum SampleState: String, CaseIterable {
 
     var height: CGFloat {
         switch self {
-        case .clear: 5
+        case .clear: 3
         case .missing: 1.5
         case .full: 14
         case .loss: 10
@@ -111,19 +110,7 @@ struct StatusKey: View {
 struct SampleBand: View {
     private let states: [SampleState]
     private let fractions: [Double?]
-    private let fullShares: [Double]
     let selection: Int?
-
-    init(history: [LineSurvey.Coverage], selection: Int?) {
-        states = history.map { data in
-            if data.observed == 0 { return .missing }
-            if data.fullLoss > 0 { return .full }
-            return data.affected > 0 ? .loss : .clear
-        }
-        fractions = history.map(\.fraction)
-        fullShares = history.map { $0.affected > 0 ? Double($0.fullLoss) / Double($0.affected) : 0 }
-        self.selection = selection
-    }
 
     init(values: [LineSurvey.Reading], selection: Int?) {
         states = values.map { value in
@@ -131,7 +118,6 @@ struct SampleBand: View {
             return loss >= 100 ? .full : loss > 0 ? .loss : .clear
         }
         fractions = values.map { item in item.loss.map { min(1, $0 / 100) } }
-        fullShares = values.map { ($0.loss ?? 0) >= 100 ? 1 : 0 }
         self.selection = selection
     }
 
@@ -143,15 +129,13 @@ struct SampleBand: View {
                 let x = (CGFloat(i) + 0.5) * step
                 let fraction = fractions[i] ?? 0
                 let h = fraction > 0 ? 7 + fraction * (size.height - 8) : state.height
-                let rect = CGRect(x: x - step * 0.37, y: size.height - h - 0.5, width: step * 0.74, height: h)
-                let tint = state == .full && fullShares[i] < 1 ? Color.amber : state.color
+                let width = state == .clear ? step + 0.2 : step * 0.82
+                let rect = CGRect(x: x - width / 2, y: size.height - h - 0.5, width: width, height: h)
                 let opacity = selection == nil || i == selection ? 1.0 : 0.45
-                context.fill(Path(roundedRect: rect, cornerRadius: 1.5),
-                             with: .color(tint.opacity(opacity)))
+                context.fill(Path(roundedRect: rect, cornerRadius: state == .clear ? 0 : 1),
+                             with: .color(state.color.opacity(opacity)))
                 if state == .full {
-                    let flag = CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: max(5, h * fullShares[i]))
-                    context.fill(Path(roundedRect: flag, cornerRadius: 1.5), with: .color(.alertRed.opacity(opacity)))
-                    let dash = CGRect(x: x - step / 5, y: flag.midY - 0.7, width: step * 0.4, height: 1.4)
+                    let dash = CGRect(x: x - step / 5, y: rect.midY - 0.7, width: step * 0.4, height: 1.4)
                     context.fill(Path(dash), with: .color(.white))
                 }
                 if i == selection {

@@ -9,9 +9,9 @@
     <key>CFBundleLocalizations</key>
     <array><string>zh-Hans</string></array>
     <key>CFBundleShortVersionString</key>
-    <string>3.0.0</string>
+    <string>4.0.0</string>
     <key>CFBundleVersion</key>
-    <string>5</string>
+    <string>6</string>
     <key>UILaunchScreen</key>
     <dict/>
     <key>UIDeviceFamily</key>

@@ -2,11 +2,28 @@
 import SwiftUI
 import PulseCore
 
-enum HomeRoute: Hashable {
-    case server(String)
-    case statistics
-    case comparison(NodeFilter)
-    case lines(Probe?)
+enum HomeRoute: Hashable { case server(String) }
+
+private enum WorkspaceTab: Hashable { case home, compare, lines }
+
+enum ComparisonSection: String, CaseIterable {
+    case resources = "资源"
+    case plans = "流量与到期"
+    case network = "实时网速"
+    case connections = "连接与进程"
+    case load = "系统负载"
+    case disk = "磁盘吞吐"
+    case operations = "读写与等待"
+    case system = "处理器与交换空间"
+    case monthly = "本月收发"
+    case transfer = "累计收发"
+
+    var primary: Bool { self == .resources || self == .plans || self == .network }
+}
+
+struct ComparisonRequest: Equatable {
+    let section: ComparisonSection
+    var filter = NodeFilter.all
 }
 
 struct Overview: View {
@@ -15,7 +32,11 @@ struct Overview: View {
     @Environment(\.colorScheme) private var scheme
     @State private var editing = false
     @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var tab = WorkspaceTab.home
     @State private var path = NavigationPath()
+    @State private var comparisonPath = NavigationPath()
+    @State private var linesPath = NavigationPath()
+    @State private var request: ComparisonRequest?
     @Namespace private var cards
 
     var body: some View {
@@ -31,59 +52,75 @@ struct Overview: View {
                 .preferredColorScheme(scheme)
         }
         .onChange(of: monitor.dashboard == nil) {
-            if monitor.dashboard == nil { path = NavigationPath() }
+            if monitor.dashboard == nil {
+                path = NavigationPath()
+                comparisonPath = NavigationPath()
+                linesPath = NavigationPath()
+                tab = .home
+                request = nil
+            }
         }
     }
 
     private func workspace(_ data: Dashboard) -> some View {
         let cluster = Cluster(data, at: monitor.lastContact ?? .now, group: monitor.group)
         let survey = LineSurvey(cluster: cluster, window: data.window)
-        let rises = survey.elevated
-        return NavigationStack(path: $path) {
-            HomeView(cluster: cluster, dashboard: data, survey: survey, cards: cards, path: $path)
-                .navigationTitle("Pulse")
-                .navigationSubtitle(panel.title)
-                .toolbarTitleDisplayMode(.inlineLarge)
-                .toolbar { if path.isEmpty { ToolbarItem(placement: .topBarTrailing) { settings } } }
-                .navigationDestination(for: HomeRoute.self) { route in
-                    switch route {
-                    case .server(let id):
-                        if reduced {
-                            ServerDetail(id: id, panel: panel, rises: rises)
-                        } else {
-                            ServerDetail(id: id, panel: panel, rises: rises)
-                                .navigationTransition(.zoom(sourceID: id, in: cards))
+        return TabView(selection: $tab) {
+            Tab("总览", systemImage: "rectangle.grid.1x2.fill", value: WorkspaceTab.home) {
+                NavigationStack(path: $path) {
+                    HomeView(cluster: cluster, dashboard: data, survey: survey, cards: cards, path: $path) { section, filter in
+                        comparisonPath = NavigationPath()
+                        request = ComparisonRequest(section: section, filter: filter)
+                        tab = .compare
+                    } showLines: {
+                        linesPath = NavigationPath()
+                        tab = .lines
+                    }
+                    .navigationTitle("Pulse")
+                    .navigationSubtitle(panel.title + " · " + cluster.date.formatted(date: .omitted, time: .standard))
+                    .toolbarTitleDisplayMode(.inlineLarge)
+                    .toolbar { if path.isEmpty { ToolbarItem(placement: .topBarTrailing) { settings } } }
+                    .navigationDestination(for: HomeRoute.self) { route in
+                        switch route {
+                        case .server(let id):
+                            if reduced {
+                                ServerDetail(id: id, panel: panel, rises: survey.elevated)
+                            } else {
+                                ServerDetail(id: id, panel: panel, rises: survey.elevated)
+                                    .navigationTransition(.zoom(sourceID: id, in: cards))
+                            }
                         }
-                    case .statistics:
-                        FleetSummary(cluster: cluster, dashboard: data, survey: survey) { filter in
-                            path.append(HomeRoute.comparison(filter))
-                        } showLines: { probe in
-                            path.append(HomeRoute.lines(probe))
-                        }
-                        .navigationTitle("统计")
-                        .navigationSubtitle(cluster.group == nil ? panel.title : cluster.scopeTitle)
-                        .navigationBarTitleDisplayMode(.inline)
-                    case .comparison(let filter):
-                        NodeDirectory(cluster: cluster, dashboard: data, survey: survey,
-                                      filter: filter, path: $path)
-                    case .lines(let probe):
-                        LinesView(cluster: cluster, dashboard: data, survey: survey, initialProbe: probe)
+                    }
+                    .navigationDestination(for: String.self) { id in
+                        ServerDetail(id: id, panel: panel, rises: survey.elevated)
                     }
                 }
-                .navigationDestination(for: String.self) { id in
-                    ServerDetail(id: id, panel: panel, rises: rises)
+            }
+            Tab("对比", systemImage: "chart.bar.fill", value: WorkspaceTab.compare) {
+                NavigationStack(path: $comparisonPath) {
+                    NodeDirectory(cluster: cluster, dashboard: data, survey: survey, request: $request, path: $comparisonPath)
+                        .navigationDestination(for: String.self) { id in
+                            ServerDetail(id: id, panel: panel, rises: survey.elevated)
+                        }
+                        .navigationDestination(for: ResourceDestination.self) { target in
+                            let scope = Cluster(data, at: cluster.date, group: cluster.group, ids: target.members)
+                            ResourceDetail(usage: scope.resource(target.metric), cluster: scope, dashboard: data)
+                        }
                 }
-                .navigationDestination(for: LineDestination.self) { line in
-                    ServerDetail(id: line.server, panel: panel, rises: rises, focus: line)
+            }
+            Tab("线路", systemImage: "waveform.path.ecg", value: WorkspaceTab.lines) {
+                NavigationStack(path: $linesPath) {
+                    LinesView(cluster: cluster, dashboard: data, survey: survey, path: $linesPath)
+                        .navigationDestination(for: LineDestination.self) { line in
+                            ServerDetail(id: line.server, panel: panel, rises: survey.elevated, focus: line)
+                        }
+                        .navigationDestination(for: String.self) { id in
+                            ServerDetail(id: id, panel: panel, rises: survey.elevated)
+                        }
                 }
-                .navigationDestination(for: Metric.self) { metric in
-                    if metric.isSpeed {
-                        TransferDetail(cluster: cluster)
-                    } else {
-                        ResourceDetail(usage: cluster.resource(metric), cluster: cluster, dashboard: data)
-                    }
-                }
+            }
         }
+        .tabBarMinimizeBehavior(.onScrollDown)
     }
 
     private var settings: some View {

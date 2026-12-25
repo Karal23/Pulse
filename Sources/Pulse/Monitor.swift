@@ -109,7 +109,11 @@ final class Monitor {
         }
         while !Task.isCancelled, self.panel == panel {
             #if DEBUG && targetEnvironment(simulator)
-            let interval = panel.url.host() == "live.test" ? 3 : 15
+            let interval = switch panel.url.host() {
+            case "change.test": 2
+            case "live.test": 3
+            default: 15
+            }
             #else
             let interval = 15
             #endif
