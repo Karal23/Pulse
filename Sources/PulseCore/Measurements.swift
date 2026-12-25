@@ -73,13 +73,25 @@ extension KeyedDecodingContainer<Key> {
 
 package struct Measurements: Decodable, Equatable, Sendable {
     package enum Field: String, CaseIterable, Sendable {
-        case cpu, ram_total, ram_used, disk_total, disk_used, swap_total, swap_used
+        case cpu, cpu_cores, ram_total, ram_used, disk_total, disk_used, swap_total, swap_used
         case net_in_speed, net_out_speed, net_rx_monthly, net_tx_monthly
         case processes, tcp_conn, udp_conn
     }
 
     private var numbers: [Field: Double] = [:]
     private var probes: [Probe: ProbeValue] = [:]
+    package private(set) var diskIO: DiskIO?
+
+    package struct DiskIO: Equatable, Sendable {
+        package let read: Double?
+        package let write: Double?
+        package let wait: Double?
+
+        package var operations: Double? {
+            guard let read, let write else { return nil }
+            return read + write
+        }
+    }
 
     private struct ProbeValue: Equatable, Sendable {
         var ping: Double?
@@ -91,19 +103,33 @@ package struct Measurements: Decodable, Equatable, Sendable {
         for field in Field.allCases {
             numbers[field] = fields.number(field.rawValue)
         }
+        let disk = try? fields.nestedContainer(keyedBy: Key.self, forKey: Key("disk"))
+        func io(_ name: String) -> Double? {
+            if let disk { return disk.number(name) }
+            return fields.number("disk_" + name)
+        }
+        let read = io("read_iops"), write = io("write_iops"), wait = io("await_ms")
+        if read != nil || write != nil || wait != nil {
+            diskIO = DiskIO(read: read, write: write, wait: wait)
+        }
         for probe in Probe.allCases {
             let ping = "ping_" + probe.rawValue
             let loss = "loss_" + probe.rawValue
             if fields.contains(Key(ping)) || fields.contains(Key(loss)) {
                 probes[probe] = ProbeValue(
                     ping: fields.number(ping).flatMap { $0 > 0 ? $0 : nil },
-                    loss: fields.number(loss)
+                    loss: fields.number(loss).flatMap { $0 <= 100 ? $0 : nil }
                 )
             }
         }
     }
 
     mutating func merge(_ new: Self) {
+        // The service omits the I/O object on an idle disk. A fresh disk
+        // report must not leave an earlier burst on screen.
+        if new.diskIO != nil || new[.disk_used] != nil || new[.disk_total] != nil {
+            diskIO = new.diskIO
+        }
         numbers.merge(new.numbers) { _, value in value }
         probes.merge(new.probes) { _, value in value }
     }
@@ -126,7 +152,7 @@ package struct Measurements: Decodable, Equatable, Sendable {
         case .disk: percent(.disk_used, of: .disk_total)
         case .download: self[.net_in_speed]
         case .upload: self[.net_out_speed]
-        case .ping(let probe): probes[probe]?.ping
+        case .ping(let probe): (probes[probe]?.loss ?? 0) >= 100 ? nil : probes[probe]?.ping
         case .loss(let probe): probes[probe]?.loss
         }
     }

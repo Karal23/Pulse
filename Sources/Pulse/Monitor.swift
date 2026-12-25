@@ -9,6 +9,8 @@ final class Monitor {
     private var saved: SavedPanel?
     private(set) var dashboard: Dashboard?
     private(set) var traffic = Traffic()
+    private(set) var group: String?
+    private(set) var sessionID = UUID()
     private(set) var updatedAt: Date?
     private(set) var problem: PanelError?
     private(set) var refreshing = false
@@ -34,6 +36,8 @@ final class Monitor {
         let profile = SavedPanel(panel: candidate, pins: panel?.url == candidate.url ? pins : [])
         try PanelKeychain.save(profile)
         saved = profile
+        sessionID = UUID()
+        group = nil
         dashboard = data
         let now = Date.now
         updatedAt = now
@@ -47,6 +51,7 @@ final class Monitor {
     func forget() throws {
         try PanelKeychain.remove()
         saved = nil
+        group = nil
         dashboard = nil
         traffic = Traffic()
         problem = nil
@@ -64,6 +69,15 @@ final class Monitor {
         } catch { storageError = PanelError.message(for: error) }
     }
 
+    func selectGroup(_ key: String?) {
+        guard group != key else { return }
+        group = key
+        traffic = Traffic()
+        if let dashboard, let lastContact {
+            traffic.record(dashboard, at: lastContact, group: group)
+        }
+    }
+
     func refresh() async {
         guard let panel, !refreshing else { return }
         refreshing = true
@@ -75,13 +89,15 @@ final class Monitor {
             dashboard = data
             let now = Date.now
             updatedAt = now
-            traffic.record(data, at: now)
+            if let group, !data.groups.contains(group) { selectGroup(nil) }
+            traffic.record(data, at: now, group: group)
             problem = nil
         } catch {
             guard self.panel == panel, !Task.isCancelled, !(error is CancellationError) else { return }
             problem = error as? PanelError ?? .network
             if problem == .access || problem == .forbidden {
                 dashboard = nil
+                group = nil
                 traffic = Traffic()
             }
         }
@@ -136,7 +152,7 @@ final class Monitor {
         dashboard?.apply(reports)
         let now = Date.now
         lastStreamEvent = now
-        if let dashboard { traffic.record(dashboard, at: now) }
+        if let dashboard { traffic.record(dashboard, at: now, group: group) }
     }
     #endif
 

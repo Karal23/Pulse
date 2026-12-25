@@ -5,6 +5,7 @@ import PulseCore
 struct ServerDetail: View {
     let id: String
     let panel: Panel
+    let focus: LineDestination?
     @Environment(Monitor.self) private var monitor
     @Environment(\.scenePhase) private var phase
     @State private var period = Period.hour
@@ -13,11 +14,21 @@ struct ServerDetail: View {
     @State private var historyTime: Date?
     @State private var requestID = UUID()
 
+    init(id: String, panel: Panel, focus: LineDestination? = nil) {
+        self.id = id
+        self.panel = panel
+        self.focus = focus
+        if let start = focus?.interval?.start {
+            let age = Date.now.timeIntervalSince(start)
+            _period = State(initialValue: age < 3500 ? .hour : age < 21000 ? .sixHours : .day)
+        }
+    }
+
     var body: some View {
         if let dashboard = monitor.dashboard, let server = dashboard.server(id: id) {
             let pinned = monitor.pins.contains(id)
             let window = HistoryWindow(history: samples, server: server, period: period, fetched: historyTime ?? .now)
-            ComparisonList(dashboard: dashboard, server: server, live: window, period: $period,
+            ComparisonList(dashboard: dashboard, server: server, live: window, focus: focus, period: $period,
                            privateAccess: !panel.password.isEmpty, loaded: historyTime != nil,
                            issue: historyError, retry: { requestID = UUID() })
                 .refreshable {
@@ -71,6 +82,7 @@ private struct ComparisonList: View {
     let dashboard: Dashboard
     let server: Server
     let live: HistoryWindow
+    let focus: LineDestination?
     @Binding var period: Period
     let privateAccess: Bool
     let loaded: Bool
@@ -91,6 +103,9 @@ private struct ComparisonList: View {
     @State private var expanded = Set<Metric>()
     @State private var opening: Metric?
     @State private var probeOrder: [Probe] = []
+    @State private var focused = false
+    @State private var missingSample = false
+    @State private var arrivalDate: Date?
 
     private var window: HistoryWindow { selection?.window ?? live }
     private var cursor: Sample? { selection?.sample }
@@ -126,6 +141,11 @@ private struct ComparisonList: View {
                         ForEach(probeOrder, id: \.self) { probe in
                             Section {
                                 VStack(spacing: 0) {
+                                    if let focus, focus.probe == probe, let interval = focus.interval,
+                                       missingSample || (arrivalDate != nil && arrivalDate == cursor?.date) {
+                                        originalSample(focus, interval: interval)
+                                        Divider()
+                                    }
                                     row(.ping(probe), title: "延迟")
                                     Divider()
                                     row(.loss(probe), title: "丢包率")
@@ -134,6 +154,7 @@ private struct ComparisonList: View {
                             } header: {
                                 sectionTitle(dashboard.name(for: probe))
                             }
+                            .id(probe)
                         }
                         Section {
                             serverInfo
@@ -150,6 +171,19 @@ private struct ComparisonList: View {
                         withAnimation(transition) { proxy.scrollTo(opened) }
                     }
                 }
+                .onChange(of: loaded, initial: true) {
+                    guard loaded, !focused, let focus else { return }
+                    focused = true
+                    if let interval = focus.interval {
+                        if let sample = live.lastSample(for: focus.probe, in: interval) {
+                            selection = Selection(window: live, sample: sample)
+                            arrivalDate = sample.date
+                        } else {
+                            missingSample = true
+                        }
+                    }
+                    proxy.scrollTo(focus.probe, anchor: .top)
+                }
             }
         }
         .background(Color.page)
@@ -158,10 +192,36 @@ private struct ComparisonList: View {
             // Use the list order on entry. A new reading must not move a
             // line out from under a gesture on its plot.
             let current = server.probesByLoss.filter(window.probes.contains)
-            probeOrder = current + window.probes.filter { !current.contains($0) }
+            var order = current + window.probes.filter { !current.contains($0) }
+            if let focus, !order.contains(focus.probe) { order.append(focus.probe) }
+            probeOrder = order
         }
-        .onChange(of: period) { selection = nil }
+        .onChange(of: period) { selection = nil; missingSample = false; focused = true; arrivalDate = nil }
+        .onChange(of: selection != nil) { if selection != nil { missingSample = false } }
         .sensoryFeedback(.selection, trigger: selection != nil)
+    }
+
+    private func originalSample(_ focus: LineDestination, interval: DateInterval) -> some View {
+        let range = interval.start.formatted(date: .omitted, time: .shortened) + " – " +
+                    interval.end.formatted(date: .omitted, time: .shortened)
+        let ping = (focus.reading.loss ?? 0) >= 100 ? "全丢包" : Format.metric(.ping(focus.probe), focus.reading.ping)
+        let loss = Format.percent(focus.reading.loss, digits: 1)
+        return VStack(alignment: .leading, spacing: 6) {
+            Text("概览采样 · " + range).foregroundStyle(.secondary)
+            Text("延迟 " + ping + " · 丢包 " + loss)
+                .font(.subheadline.weight(.medium))
+            if let cursor {
+                Text("单机历史 · " + cursor.date.formatted(date: .omitted, time: .standard))
+                    .foregroundStyle(.secondary).padding(.top, 4)
+            } else if missingSample {
+                Text("该时段没有单机历史，以下为最新读数。").foregroundStyle(.secondary)
+            }
+        }
+        .font(.footnote).monospacedDigit()
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("originalSample")
     }
 
     private func sectionTitle(_ name: String) -> some View {
@@ -332,7 +392,7 @@ private struct ComparisonList: View {
         let name = item.title(in: dashboard)
         let value = active.value(item)
         let lost = if case .ping(let probe) = item { (active.value(.loss(probe)) ?? 0) >= 100 } else { false }
-        let number = lost ? "全丢包" : Format.metric(item, value)
+        let number = lost ? "全丢包" : cursor != nil && value == nil ? "无记录" : Format.metric(item, value)
         let trend = window.trends[item]
         let valid = ready && trend?.points.isEmpty == false
         let open = valid && expanded.contains(item)
@@ -457,9 +517,13 @@ private struct ComparisonList: View {
             if let total = server.metrics[.net_rx_monthly] {
                 LabeledContent("本月下载", value: Format.bytes(total))
             }
-            if let tcp = server.metrics[.tcp_conn], let udp = server.metrics[.udp_conn] {
-                LabeledContent("连接数", value: "TCP \(Format.decimal(tcp)) · UDP \(Format.decimal(udp))")
+            if let disk = server.metrics.diskIO {
+                if let read = disk.read { LabeledContent("磁盘读取", value: Activity.io.formatted(read)) }
+                if let write = disk.write { LabeledContent("磁盘写入", value: Activity.io.formatted(write)) }
+                if let wait = disk.wait { LabeledContent("磁盘等待", value: Activity.wait.formatted(wait)) }
             }
+            if let tcp = server.metrics[.tcp_conn] { LabeledContent("TCP 连接", value: Activity.tcp.formatted(tcp)) }
+            if let udp = server.metrics[.udp_conn] { LabeledContent("UDP 连接", value: Activity.udp.formatted(udp)) }
             if let count = server.metrics[.processes] { LabeledContent("进程数", value: Format.decimal(count)) }
             if let boot = server.bootedAt, let last = server.lastUpdated, last >= boot {
                 LabeledContent("运行时长", value: Format.uptime(since: boot, at: last))
@@ -484,7 +548,13 @@ private extension View {
 // Only horizontal drags belong to the timelines. Vertical movement remains
 // a normal scroll, even when the finger lands directly on a curve.
 struct ScrubGesture: UIGestureRecognizerRepresentable {
-    var inspect: (CGFloat) -> Void
+    let onEditingChanged: ((Bool) -> Void)?
+    let inspect: (CGFloat) -> Void
+
+    init(onEditingChanged: ((Bool) -> Void)? = nil, inspect: @escaping (CGFloat) -> Void) {
+        self.onEditingChanged = onEditingChanged
+        self.inspect = inspect
+    }
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
@@ -505,7 +575,13 @@ struct ScrubGesture: UIGestureRecognizerRepresentable {
 
     func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
         switch recognizer.state {
-        case .began, .changed: inspect(context.converter.localLocation.x)
+        case .began:
+            onEditingChanged?(true)
+            inspect(context.converter.localLocation.x)
+        case .changed:
+            inspect(context.converter.localLocation.x)
+        case .ended, .cancelled, .failed:
+            onEditingChanged?(false)
         default: break
         }
     }

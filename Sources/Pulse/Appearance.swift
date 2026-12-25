@@ -90,6 +90,17 @@ extension Measurements {
     }
 }
 
+extension Activity {
+    func formatted(_ value: Double?) -> String {
+        guard let value else { return "无记录" }
+        switch self {
+        case .io: return Format.decimal(value) + " 次/秒"
+        case .wait: return Format.decimal(value, digits: 2) + " ms"
+        case .tcp, .udp: return Format.decimal(value, digits: 0)
+        }
+    }
+}
+
 enum Format {
     static func decimal(_ input: Double, digits: Int = 1) -> String {
         input.formatted(.number.precision(.fractionLength(0...digits)).grouping(.never))

@@ -44,19 +44,38 @@ struct HistoryCard: View {
                 .foregroundStyle(.secondary)
                 .padding(.vertical, 6)
         } else {
+            if let distribution = trend.latencyDistribution {
+                let layout = wide || typeSize >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5))
+                                                         : AnyLayout(HStackLayout(spacing: 20))
+                layout {
+                    statistic(period.label + "中位", distribution.median)
+                    statistic("P95", distribution.p95)
+                }
+                .font(.footnote.monospacedDigit())
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("latencyDistribution")
+            }
             statistics
         }
+    }
+
+    private func statistic(_ title: String, _ value: Double?) -> some View {
+        HStack(spacing: 5) {
+            Text(title).foregroundStyle(.secondary)
+            Text(Format.metric(metric, value)).fontWeight(.medium)
+        }
+        .accessibilityElement(children: .combine)
     }
 
     private var statistics: some View {
         let layout = wide || typeSize >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
                                           : AnyLayout(HStackLayout(spacing: 8))
         return layout {
-            HStack(spacing: 5) {
-                Text("平均").foregroundStyle(.secondary)
-                Text(Format.metric(metric, trend.mean)).fontWeight(.medium)
+            if trend.latencyDistribution != nil {
+                Text("\(trend.points.count) 个有效样本").foregroundStyle(.secondary)
+            } else {
+                statistic("平均", trend.mean)
             }
-            .accessibilityElement(children: .combine)
             if !wide && typeSize < .xxLarge { Spacer(minLength: 0) }
             if let peak = trend.peak {
                 Button {

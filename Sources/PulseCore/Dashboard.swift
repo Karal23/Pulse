@@ -8,9 +8,10 @@ package struct Server: Decodable, Identifiable, Sendable {
     package let os: String?
     package let arch: String?
     package let cpuModel: String?
-    package let cores: Double?
+    package var cores: Double? { metrics[.cpu_cores] }
     package let bootedAt: Date?
     package let latency: [LatencyPoint]
+    package let packetLoss: [LossPoint]
     package private(set) var lastUpdated: Date?
     package private(set) var metrics: Measurements
 
@@ -24,11 +25,12 @@ package struct Server: Decodable, Identifiable, Sendable {
         os = fields.string("os")
         arch = fields.string("arch")
         cpuModel = fields.string("cpu_info")
-        cores = fields.number("cpu_cores")
         bootedAt = fields.date("boot_time")
         lastUpdated = fields.date("last_updated")
         metrics = try Measurements(from: decoder)
         latency = try fields.decodeIfPresent([LatencyPoint].self, forKey: Key("ping"))?
+            .sorted { $0.date < $1.date } ?? []
+        packetLoss = try fields.decodeIfPresent([LossPoint].self, forKey: Key("loss"))?
             .sorted { $0.date < $1.date } ?? []
     }
 
@@ -67,6 +69,24 @@ package struct LatencyPoint: Decodable, Sendable {
     }
 }
 
+// A zero in the loss window is a real measurement. The same value in the ping
+// window is unavailable, including when the entire sample was lost.
+package struct LossPoint: Decodable, Sendable {
+    package let date: Date
+    package let values: [Probe: Double]
+
+    package init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: Key.self)
+        guard let date = fields.date("ts") else { throw PanelError.invalidData }
+        self.date = date
+        var readings: [Probe: Double] = [:]
+        for probe in Probe.allCases {
+            if let loss = fields.number(probe.rawValue), loss <= 100 { readings[probe] = loss }
+        }
+        values = readings
+    }
+}
+
 package struct Report: Decodable, Sendable {
     let serverId: String
     let samples: [Sample]
@@ -74,6 +94,7 @@ package struct Report: Decodable, Sendable {
 
 package struct Dashboard: Decodable, Sendable {
     package private(set) var servers: [Server]
+    package let window: ProbeWindow
     private let names: [Probe: String]
     private let positions: [String: Int]
 
@@ -89,6 +110,7 @@ package struct Dashboard: Decodable, Sendable {
         self.positions = positions
         servers = hosts
         let config = try? fields.nestedContainer(keyedBy: Key.self, forKey: .sysConfig)
+        window = (try? config?.decode(ProbeWindow.self, forKey: Key("latency_window"))) ?? ProbeWindow()
         names = Dictionary(uniqueKeysWithValues: Probe.allCases.map {
             ($0, config?.string($0.nameKey) ?? $0.defaultName)
         })

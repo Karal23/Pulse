@@ -36,10 +36,10 @@ final class PreviewProtocol: URLProtocol {
             json = ["servers": []]
         case "denied.test": code = 403
         case "offline.test": code = 503
-        case "pulse.test", "private.test", "quiet.test", "slow.test", "live.test", "healthy.test":
+        case "pulse.test", "private.test", "quiet.test", "slow.test", "live.test", "healthy.test",
+             "fleet.test", "forty.test", "outage.test", "sparse.test", "one.test":
             code = 200
-            let dashboard = Self.dashboard(now, quiet: host == "quiet.test", live: host == "live.test",
-                                           healthy: host == "healthy.test")
+            let dashboard = Self.dashboard(now, host: host)
             if url.path.hasSuffix("/api/servers") {
                 json = dashboard
             } else if url.path.hasSuffix("/api/history/all") {
@@ -63,7 +63,10 @@ final class PreviewProtocol: URLProtocol {
         client?.urlProtocolDidFinishLoading(self)
     }
 
-    private static func dashboard(_ now: Double, quiet: Bool, live: Bool, healthy: Bool) -> [String: Any] {
+    private static func dashboard(_ now: Double, host: String?) -> [String: Any] {
+        let live = host == "live.test"
+        let quiet = host == "quiet.test"
+        let healthy = host == "healthy.test" || host == "one.test"
         let nodes = [
             ("Tokyo Edge", "JP", "生产", 23.6, 47.0, 36),
             ("新加坡中转", "SG", "边缘", 8.2, 26.0, 58),
@@ -85,6 +88,12 @@ final class PreviewProtocol: URLProtocol {
                 "tcp_conn": 227, "udp_conn": 6
             ]
             if !quiet {
+                row["tcp_conn"] = 93 + (index * 227 % 801)
+                row["udp_conn"] = index * 7 % 25
+                if index != 5 {
+                    row["disk"] = ["read_iops": 4 + index * 72, "write_iops": 6 + index * 29,
+                                   "await_ms": index == 1 ? 17.25 : Double(index) * 0.14 + 0.25]
+                }
                 row["ping_ct"] = node.5
                 row["loss_ct"] = index == 3 && !healthy ? 8 : 0
                 row["ping_cu"] = node.5 + 11
@@ -114,13 +123,108 @@ final class PreviewProtocol: URLProtocol {
                             "cu": node.5 + 12 - ripple, "node_1": node.5 + 20 + i % 3 * 4] as [String: Any]
                 }
             }
+            if !quiet && host != "sparse.test" {
+                var history: [[String: Any]] = []
+                for i in 0..<20 {
+                    let spike = !healthy && (i == 11 || i == 13 || (i == 4 && index < 2))
+                    var point: [String: Any] = ["ts": (now - Double(20 - i) * 360) * 1000,
+                        "ct": spike || (index == 3 && i >= 16 && !healthy) ? 8 : 0,
+                        "cu": spike && i == 11 && index == 1 ? 100 : 0]
+                    if live { point["node_1"] = index == 1 && i > 9 ? 100 : 0 }
+                    if index == 0 && (7...9).contains(i) { point["ct"] = NSNull() }
+                    history.append(point)
+                }
+                row["loss"] = history
+            }
+            if host == "outage.test" { row["last_updated"] = (now - 3600) * 1000 }
+            Self.clearAfterLastReport(&row)
             return row
+        }
+        if host == "one.test" { return ["servers": Array(servers.prefix(1))] }
+        if host == "fleet.test" || host == "forty.test" {
+            return variedPanel(servers, now: now, large: host == "forty.test")
         }
         if live {
             return ["servers": servers, "sysConfig": ["custom_ct_name": "华东电信骨干线路",
                     "custom_cu_name": "华南联通一号线路", "node_1_name": "华北多线接入节点"]]
         }
         return ["servers": servers, "sysConfig": ["custom_ct_name": "电信", "custom_cu_name": "联通"]]
+    }
+
+
+    private static func clearAfterLastReport(_ row: inout [String: Any]) {
+        guard let last = row["last_updated"] as? Double else { return }
+        for key in ["ping", "loss"] {
+            guard let samples = row[key] as? [[String: Any]] else { continue }
+            row[key] = samples.map { point -> [String: Any] in
+                guard let time = point["ts"] as? Double, time > last else { return point }
+                return ["ts": time]
+            }
+        }
+    }
+
+    // Exercise unequal machines and a sparse panel with eight custom probes.
+    private static func variedPanel(_ templates: [[String: Any]], now: Double, large: Bool) -> [String: Any] {
+        let probes = ["ct", "cu", "cm", "bd", "node_1", "node_2", "node_3", "node_4"]
+        let routes = [[0, 1, 2], [0, 4, 5], [0, 1, 4], [1, 3, 4], [1, 3, 6], [4, 5, 7]]
+        let names = ["华东 · 生产", "Osaka‑01", "沪港中转", "Seattle", "西部存储", "广州 · 双线"]
+        let labels = ["华东电信骨干线路", "华东联通骨干线路", "华南移动游戏专线", "北方多线接入主节点",
+                      "西南地区多线接入", "亚太备用回程线路", "北美西岸接入", "东京国际中转"]
+        var rows = [[String: Any]]()
+        for i in 0..<(large ? 40 : 6) {
+            var row = templates[i % 6]
+            row["id"] = "node-\(i)"
+            row["name"] = names[i % 6] + (large ? " \(i + 1)" : "")
+            row["region"] = ["CN", "JP", "HK", "US", "CN", "CN"][i % 6]
+            row["server_group"] = large ? ["主站", "分发", "亚洲备用中转与存储服务组", "Default"][i % 4] : "Default"
+            row["last_updated"] = (now - (large && i % 17 == 0 ? 1800 : 4)) * 1000
+            row["cpu_cores"] = [2, 8, 4, 2, 1, 16][i % 6]
+            row["cpu"] = large ? i * 17 % 100 : [71, 3, 15, 9, 38, 13][i]
+            let memory = [1024, 4096, 8192, 1024, 2048, 16384][i % 6]
+            row["ram_total"] = memory
+            row["ram_used"] = memory * (large ? (i * 13 + 34) % 100 : [73, 39, 53, 26, 67, 21][i]) / 100
+            let disk = i % 6 == 4 ? 1024000 : 81920
+            row["disk_total"] = disk
+            row["disk_used"] = disk * (large ? (i * 31 + 9) % 100 : [38, 11, 48, 9, 57, 37][i]) / 100
+            row["net_in_speed"] = (i * 42197 + 9783) % 1137298
+            row["net_out_speed"] = i == 4 ? 10245310 : (i + 2) * 41235
+            for field in probes {
+                row["ping_" + field] = false
+                row["loss_" + field] = false
+            }
+            let active = routes[i % routes.count]
+            var latency = [[String: Any]]()
+            var losses = [[String: Any]]()
+            let base = [28, 82, 36, 155, 47, 24][i % 6]
+            let lossEvent = large && i % 9 == 0
+            for p in active {
+                let severe = lossEvent && p == active.first
+                row["ping_" + probes[p]] = severe ? 0 : (i == 1 && p == 0 ? 154 : base + p * 5)
+                row["loss_" + probes[p]] = severe ? 100 : 0
+            }
+            for k in 0..<20 {
+                let time = (now - Double(20 - k) * 360) * 1000
+                var ping: [String: Any] = ["ts": time]
+                var loss: [String: Any] = ["ts": time]
+                for p in active {
+                    if p == 0 && i == 0 && (2...5).contains(k) { continue }
+                    let lossCount = (p == 0 && (8...11).contains(k)) || (i == 1 && p == 5 && k == 15)
+                    ping[probes[p]] = base + p * 5 + (i + k * 7 + p) % 11
+                    loss[probes[p]] = lossEvent && k == 19 ? 100 : lossCount ? 8 : 0
+                }
+                latency.append(ping)
+                losses.append(loss)
+            }
+            row["ping"] = latency
+            row["loss"] = losses
+            clearAfterLastReport(&row)
+            rows.append(row)
+        }
+        var config: [String: Any] = ["latency_window": ["points": 20, "hours": 2]]
+        for (index, probe) in probes.enumerated() {
+            config[(index < 4 ? "custom_" : "") + probe + "_name"] = labels[index]
+        }
+        return ["servers": rows, "sysConfig": config]
     }
 
     private static func history(_ now: Double, hours: Int, latest: [String: Any], end: Double) -> [[String: Any]] {
@@ -144,7 +248,25 @@ final class PreviewProtocol: URLProtocol {
                 "ping_ct": Double(latest["ping_ct"] as? Int ?? 36) + wave, "loss_ct": i % 23 == 0 ? 8 : 0,
                 "ping_cu": Double(latest["ping_cu"] as? Int ?? 54) - wave, "loss_cu": 0
             ]
-            if let ping = latest["ping_node_1"] as? Int {
+            // The varied fleet has different capacities and probe assignments.
+            if let total = latest["ram_total"] as? Int, let used = latest["ram_used"] as? Int {
+                row["ram_total"] = total
+                row["ram_used"] = max(0, Double(used) + wave * Double(total) / 100)
+                row["disk_total"] = latest["disk_total"]
+                row["disk_used"] = max(0, Double(latest["disk_used"] as? Int ?? 0) - (119 - x) * 4)
+                let samples = latest["ping"] as? [[String: Any]] ?? []
+                let sample = samples.last { ($0["ts"] as? Double ?? 0) <= time * 1000 }
+                for probe in ["ct", "cu", "cm", "bd", "node_1", "node_2", "node_3", "node_4"] {
+                    guard let ping = latest["ping_" + probe] as? Int else {
+                        row["ping_" + probe] = nil
+                        row["loss_" + probe] = nil
+                        continue
+                    }
+                    let base = sample?[probe] as? Int ?? ping
+                    row["ping_" + probe] = Double(max(16, base)) + wave
+                    row["loss_" + probe] = i % 23 == 0 ? 8 : 0
+                }
+            } else if let ping = latest["ping_node_1"] as? Int {
                 row["ping_node_1"] = ping == 0 && i > 112 ? 0 : Double(max(45, ping)) + wave
                 row["loss_node_1"] = ping == 0 && i > 112 ? 100 : 0
             }

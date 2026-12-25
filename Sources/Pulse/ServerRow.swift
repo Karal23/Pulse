@@ -7,6 +7,9 @@ struct ServerRow: View {
     let online: Bool
     let pinned: Bool
     let dashboard: Dashboard
+    let compact: Bool
+    let rise: LineSurvey.Line?
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -15,6 +18,16 @@ struct ServerRow: View {
     private var stacked: Bool { typeSize >= .xxLarge }
 
     var body: some View {
+        Group {
+            if compact { comparison } else { expanded }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel([server.name, pinned ? "置顶" : "", online ? "在线" : "离线",
+                             flagged ? "需关注" : "", server.subtitle].filter { !$0.isEmpty }.joined(separator: "，"))
+        .accessibilityValue(spokenValue)
+    }
+
+    private var expanded: some View {
         VStack(alignment: .leading, spacing: 10) {
             header
             if flagged {
@@ -23,6 +36,7 @@ struct ServerRow: View {
                     .foregroundStyle(Color.amber)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            delayNotice
             if typeSize.isAccessibilitySize { subtitle }
             if online {
                 measurements
@@ -32,10 +46,93 @@ struct ServerRow: View {
             }
         }
         .padding(.vertical, 14)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel([server.name, pinned ? "置顶" : "", online ? "在线" : "离线",
-                             flagged ? "需关注" : "", server.subtitle].filter { !$0.isEmpty }.joined(separator: "，"))
-        .accessibilityValue(spokenValue)
+    }
+
+    private var comparison: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 4) {
+                        if !online || flagged || pinned {
+                            Image(systemName: !online ? "minus.circle.fill" : flagged ? "exclamationmark.triangle.fill" : "pin.fill")
+                                .foregroundStyle(!online ? Color.alertRed : flagged ? Color.amber : Color.pulse)
+                                .font(.caption.weight(.semibold))
+                        }
+                        Text(server.name).font(.subheadline.weight(.semibold))
+                            .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    }
+                    if !server.subtitle.isEmpty {
+                        Text(server.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+                .padding(.trailing, 3)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if online {
+                    ForEach(Metric.resources, id: \.self) { metric in
+                        let number = server.metrics.value(metric)
+                        let high = metric.needsAttention(number)
+                        LiveNumber(Format.percent(number))
+                            .font(.system(.subheadline, design: .rounded, weight: high ? .bold : .medium))
+                            .foregroundStyle(high ? Color.amber : Color.primary)
+                            .lineLimit(1).minimumScaleFactor(0.78)
+                            .frame(width: 44, height: 34)
+                            .background {
+                                if let number {
+                                    let tint: Color = high ? .amber : .pulse
+                                    RoundedRectangle(cornerRadius: 8)
+                                        .fill(tint.opacity(scheme == .dark
+                                            ? 0.09 + min(100, number) * 0.0048
+                                            : 0.04 + min(100, number) * 0.0026))
+                                }
+                            }
+                            .frame(width: 48)
+                    }
+                    VStack(alignment: .trailing, spacing: 4) {
+                        compactRate(.download)
+                        compactRate(.upload)
+                    }
+                    .frame(width: 96, alignment: .trailing)
+                } else {
+                    VStack(alignment: .trailing, spacing: 4) {
+                        Text("离线").font(.subheadline.bold()).foregroundStyle(Color.alertRed)
+                        if let last = server.lastUpdated {
+                            Text("\(Text(last, style: .relative))前上报")
+                        } else { Text("从未上报") }
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if flagged {
+                Text(server.metrics.alerts(in: dashboard).joined(separator: " · "))
+                    .font(.footnote.weight(.medium)).foregroundStyle(Color.amber)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            delayNotice
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.vertical, 12)
+    }
+
+    private var delay: String? {
+        guard let rise, let difference = rise.increase else { return nil }
+        return dashboard.name(for: rise.probe) + " 延迟较中位高 " + Format.decimal(difference) + "\u{00a0}ms"
+    }
+
+    @ViewBuilder private var delayNotice: some View {
+        if let delay {
+            Text(delay).font(.footnote.weight(.medium)).foregroundStyle(Color.pulse)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func compactRate(_ metric: Metric) -> some View {
+        HStack(spacing: 3) {
+            Image(systemName: metric == .download ? "arrow.down" : "arrow.up")
+                .font(.caption2.bold()).foregroundStyle(metric.tint)
+            LiveNumber(Format.metric(metric, server.metrics.value(metric)))
+                .font(.system(.footnote, design: .rounded, weight: .medium))
+        }
+        .lineLimit(1).minimumScaleFactor(0.8)
     }
 
     private var header: some View {
@@ -186,7 +283,7 @@ struct ServerRow: View {
             return server.lastUpdated.map { "上次上报 " + $0.formatted(date: .abbreviated, time: .shortened) } ?? "从未上报"
         }
         let items = Metric.resources + [.download, .upload] + probes.flatMap { [Metric.ping($0), .loss($0)] }
-        return items.map { $0.title(in: dashboard) + " " + Format.metric($0, server.metrics.value($0)) }
+        return (items.map { $0.title(in: dashboard) + " " + Format.metric($0, server.metrics.value($0)) } + [delay].compactMap { $0 })
             .joined(separator: "，")
     }
 }

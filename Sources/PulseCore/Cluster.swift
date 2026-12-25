@@ -1,0 +1,154 @@
+import Foundation
+
+extension Server {
+    // An empty key is a real selectable group. nil at the call site means all.
+    package var groupKey: String { group == "Default" ? "" : group ?? "" }
+}
+
+extension Dashboard {
+    package var groups: [String] { Set(servers.map(\.groupKey)).sorted() }
+}
+
+package struct Cluster: Sendable {
+    package let date: Date
+    package let group: String?
+    package let outsideIssues: Int
+    package let members: [Server]
+    package let online: [Server]
+    package let offline: [Server]
+    package let attention: [Server]
+
+    package init(_ dashboard: Dashboard, at date: Date, group: String? = nil) {
+        self.date = date
+        self.group = group
+        outsideIssues = group.map { key in
+            dashboard.servers.filter {
+                $0.groupKey != key && (!$0.isOnline(at: date) || $0.metrics.needsAttention)
+            }.count
+        } ?? 0
+        members = group.map { key in dashboard.servers.filter { $0.groupKey == key } } ?? dashboard.servers
+        online = members.filter { $0.isOnline(at: date) }
+        offline = members.filter { !$0.isOnline(at: date) }
+        attention = online.filter { $0.metrics.needsAttention }
+    }
+
+    package func resource(_ metric: Metric) -> ResourceUsage {
+        ResourceUsage(metric: metric, servers: online)
+    }
+
+    package func transfer(_ metric: Metric) -> Transfer {
+        Transfer(metric: metric, servers: online)
+    }
+
+    package func activity(_ metric: Activity) -> Activity.Reading {
+        let samples = online.compactMap { server in
+            metric.value(server).map { (server: server, value: $0) }
+        }
+        let peak = samples.max { $0.value < $1.value }
+        let total = samples.isEmpty || metric == .wait ? nil : samples.reduce(0) { $0 + $1.value }
+        return Activity.Reading(count: samples.count, total: total, peak: peak)
+    }
+}
+
+package enum Activity: Sendable {
+    case io, wait, tcp, udp
+
+    package struct Reading: Sendable {
+        package let count: Int
+        package let total: Double?
+        package let peak: (server: Server, value: Double)?
+    }
+
+    package func value(_ server: Server) -> Double? {
+        switch self {
+        case .io: server.metrics.diskIO?.operations
+        case .wait: server.metrics.diskIO?.wait
+        case .tcp: server.metrics[.tcp_conn]
+        case .udp: server.metrics[.udp_conn]
+        }
+    }
+}
+
+package struct ResourceUsage: Sendable {
+    package struct Node: Identifiable, Sendable {
+        package var id: String { server.id }
+        package let server: Server
+        package let percent: Double
+        package let capacity: Double?
+        package var used: Double? { capacity.map { $0 * percent / 100 } }
+        package var free: Double? { capacity.map { $0 * (100 - percent) / 100 } }
+    }
+
+    package let metric: Metric
+    package let nodes: [Node]
+    package let reporting: Int
+    package let used: Double
+    package let capacity: Double
+    package var percent: Double? { capacity > 0 ? used / capacity * 100 : nil }
+    package var free: Double? { capacity > 0 ? capacity - used : nil }
+    package var busiest: Node? { nodes.max { $0.percent < $1.percent } }
+
+    package var leaders: [Node] {
+        guard let high = busiest else { return [] }
+        return nodes.filter { ($0.percent * 10).rounded() == (high.percent * 10).rounded() }
+    }
+
+    fileprivate init(metric: Metric, servers: [Server]) {
+        self.metric = metric
+        // Preserve a hot CPU reading without a core count. It belongs in the
+        // per-host comparison, but not in the capacity-weighted total.
+        nodes = servers.compactMap { server -> Node? in
+            guard let value = server.metrics.value(metric) else { return nil }
+            let total: Double?
+            switch metric {
+            case .cpu: total = server.cores
+            case .memory: total = server.metrics[.ram_total]
+            case .disk: total = server.metrics[.disk_total]
+            default: return nil
+            }
+            return Node(server: server, percent: value,
+                        capacity: total.flatMap { $0 > 0 && value <= 100 ? $0 : nil })
+        }
+        let totals = nodes.compactMap(\.capacity)
+        reporting = totals.count
+        capacity = totals.reduce(0, +)
+        used = nodes.compactMap(\.used).reduce(0, +)
+    }
+}
+
+package struct Transfer: Sendable {
+    package struct Node: Identifiable, Sendable {
+        package var id: String { server.id }
+        package let server: Server
+        package let rate: Double
+    }
+
+    package let metric: Metric
+    package let nodes: [Node]
+    package let total: Double?
+    package var leader: Node? {
+        guard let total, total > 0 else { return nil }
+        return nodes.max { $0.rate < $1.rate }
+    }
+    package var leaders: [Node] {
+        guard let high = leader else { return [] }
+        return nodes.filter { $0.rate == high.rate }
+    }
+
+    package func share(of node: Node) -> Double? {
+        share(rate: node.rate)
+    }
+
+    package func share(rate: Double?) -> Double? {
+        guard let rate, let total, total > 0 else { return nil }
+        return rate / total * 100
+    }
+
+    fileprivate init(metric: Metric, servers: [Server]) {
+        self.metric = metric
+        nodes = servers.compactMap { server in
+            server.metrics.value(metric).map { Node(server: server, rate: $0) }
+        }
+        total = nodes.isEmpty ? nil : nodes.reduce(0) { $0 + $1.rate }
+    }
+}

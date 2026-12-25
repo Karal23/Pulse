@@ -5,43 +5,118 @@ import PulseCore
 struct Overview: View {
     let panel: Panel
     @Environment(Monitor.self) private var monitor
-    @State private var priorities: [String: Int]?
     @State private var editing = false
-    @State private var search = ""
-    @State private var filter: Filter = .all
-    @State private var path: [String] = []
+    @State private var tab: SectionID = .cluster
+    @State private var nodeFilter: NodeFilter = .all
+    @State private var nodeSearch = ""
+    @State private var nodePath: [String] = []
+    @State private var lineID = UUID()
+    @State private var initialProbe: Probe?
 
-    private enum Filter: Hashable {
-        case all, offline, attention, pinned, group(String)
+    private enum SectionID { case cluster, nodes, lines }
 
-        var title: String {
-            switch self {
-            case .all: "服务器"
-            case .offline: "离线"
-            case .attention: "需关注"
-            case .pinned: "置顶"
-            case .group(let name): name
+    var body: some View {
+        Group {
+            if let dashboard = monitor.dashboard, !dashboard.servers.isEmpty {
+                workspace(dashboard)
+            } else {
+                unavailable
             }
+        }
+        .sheet(isPresented: $editing) {
+            ConnectionView(panel: panel)
+        }
+        .onChange(of: monitor.dashboard == nil) {
+            if monitor.dashboard == nil { showCluster() }
+        }
+        .onChange(of: monitor.group) {
+            initialProbe = nil
+            nodePath = []
+            nodeFilter = .all
+            nodeSearch = ""
         }
     }
 
-    var body: some View {
-        NavigationStack(path: $path) {
-            Group {
-                if let dashboard = monitor.dashboard {
-                    if dashboard.servers.isEmpty {
-                        ContentUnavailableView {
-                            Label("还没有服务器", systemImage: "server.rack")
-                        } description: {
-                            Text(monitor.problem?.localizedDescription ?? "如果服务器已隐藏，请在面板设置中填写 App 口令。")
-                        } actions: {
-                            Button("刷新") { Task { await monitor.refresh() } }
-                                .disabled(monitor.refreshing)
+    private func showCluster() {
+        nodeFilter = .all
+        nodeSearch = ""
+        nodePath = []
+        tab = .cluster
+    }
+
+    private func workspace(_ data: Dashboard) -> some View {
+        let cluster = Cluster(data, at: monitor.lastContact ?? .now, group: monitor.group)
+        let survey = LineSurvey(cluster: cluster, window: data.window)
+        return TabView(selection: $tab) {
+            Tab("集群", systemImage: "chart.bar.xaxis", value: SectionID.cluster) {
+                NavigationStack {
+                    FleetSummary(cluster: cluster, dashboard: data, survey: survey) { filter in
+                        nodePath = []
+                        nodeSearch = ""
+                        nodeFilter = filter
+                        tab = .nodes
+                    } showLines: { probe in
+                        initialProbe = probe
+                        lineID = UUID()
+                        tab = .lines
+                    }
+                    .navigationTitle("集群")
+                    .navigationSubtitle(panel.title)
+                    .toolbarTitleDisplayMode(.inlineLarge)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) { ScopeMenu(groups: data.groups) }
+                        ToolbarItem(placement: .topBarTrailing) { settings }
+                    }
+                    .navigationDestination(for: Metric.self) { metric in
+                        if metric.isSpeed {
+                            TransferDetail(cluster: cluster)
+                        } else {
+                            ResourceDetail(usage: cluster.resource(metric), cluster: cluster, dashboard: data)
                         }
-                    } else {
-                        serverList(dashboard)
-                            .searchable(text: $search, prompt: "搜索名称、地区或分组")
-                            .searchToolbarBehavior(.minimize)
+                    }
+                    .navigationDestination(for: String.self) { id in
+                        ServerDetail(id: id, panel: panel)
+                    }
+                }
+            }
+            Tab("节点", systemImage: "server.rack", value: SectionID.nodes) {
+                NavigationStack(path: $nodePath) {
+                    NodeDirectory(cluster: cluster, dashboard: data, survey: survey, filter: $nodeFilter,
+                                  search: $nodeSearch, path: $nodePath)
+                        .navigationDestination(for: String.self) { id in
+                            ServerDetail(id: id, panel: panel)
+                        }
+                }
+            }
+            Tab("线路", systemImage: "waveform.path.ecg", value: SectionID.lines) {
+                NavigationStack {
+                    LinesView(cluster: cluster, dashboard: data, survey: survey, initialProbe: initialProbe)
+                        .navigationDestination(for: LineDestination.self) { line in
+                            ServerDetail(id: line.server, panel: panel, focus: line)
+                        }
+                }
+                .id(lineID)
+            }
+        }
+        .id(monitor.group)
+    }
+
+    private var settings: some View {
+        Button("面板设置", systemImage: "gearshape") { editing = true }
+            .tint(.primary)
+            .accessibilityIdentifier("settings")
+    }
+
+    private var unavailable: some View {
+        NavigationStack {
+            Group {
+                if monitor.dashboard != nil {
+                    ContentUnavailableView {
+                        Label("还没有服务器", systemImage: "server.rack")
+                    } description: {
+                        Text(monitor.problem?.localizedDescription ?? "如果服务器已隐藏，请在面板设置中填写 App 口令。")
+                    } actions: {
+                        Button("刷新") { Task { await monitor.refresh() } }.disabled(monitor.refreshing)
                     }
                 } else if let problem = monitor.problem {
                     ContentUnavailableView {
@@ -59,194 +134,58 @@ struct Overview: View {
             .navigationTitle("Pulse")
             .navigationSubtitle(panel.title)
             .toolbarTitleDisplayMode(.inlineLarge)
-            .toolbar {
-                if path.isEmpty {
-                    if let data = monitor.dashboard, !data.servers.isEmpty {
-                        DefaultToolbarItem(kind: .search, placement: .topBarTrailing)
-                        ToolbarItem(placement: .topBarTrailing) { filterMenu(data) }
-                        ToolbarSpacer(.fixed, placement: .topBarTrailing)
-                    }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button("面板设置", systemImage: "gearshape") { editing = true }
-                            .tint(.primary)
-                            .accessibilityIdentifier("settings")
-                    }
-                }
-            }
-            .navigationDestination(for: String.self) { id in
-                ServerDetail(id: id, panel: panel)
-            }
-            .sheet(isPresented: $editing) {
-                ConnectionView(panel: panel)
-            }
-            .onChange(of: monitor.dashboard == nil) { _, lost in
-                if lost { path = [] }
-            }
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { settings } }
         }
     }
+}
 
-    private func serverList(_ data: Dashboard) -> some View {
-        let reference = monitor.lastContact ?? .now
-        let online = data.servers.filter { $0.isOnline(at: reference) }
-        let offline = data.servers.count - online.count
-        let attention = online.filter { $0.metrics.needsAttention }.count
-        let visible = matches(data.servers, at: reference)
-        return List {
-            if let issue = monitor.problem {
-                Section {
-                    Button {
-                        Task { await monitor.refresh() }
-                    } label: {
-                        HStack {
-                            Label(issue.localizedDescription, systemImage: "exclamationmark.triangle.fill")
-                                .foregroundStyle(.primary)
-                                .font(.subheadline)
-                            Spacer()
-                            Text("重试")
-                        }
-                    }
-                    .disabled(monitor.refreshing)
+struct ScopeMenu: View {
+    let groups: [String]
+    @Environment(Monitor.self) private var monitor
+
+    private func name(_ group: String) -> String { group.isEmpty ? "未分组" : group }
+
+    var body: some View {
+        if groups.count > 1 {
+            Menu {
+                Picker("分组", selection: Binding(get: { monitor.group }, set: monitor.selectGroup)) {
+                    Text("全部分组").tag(nil as String?)
+                    ForEach(groups, id: \.self) { group in Text(name(group)).tag(Optional(group)) }
                 }
+            } label: {
+                HStack(spacing: 5) {
+                    Text(monitor.group.map(name) ?? "全部分组").lineLimit(1).truncationMode(.tail)
+                        .frame(maxWidth: 112)
+                    Image(systemName: "chevron.down").font(.caption.bold())
+                }
+                .font(.subheadline.weight(.medium))
+                .fixedSize(horizontal: true, vertical: false)
             }
-            if search.isEmpty {
-                Section {
-                    FleetSummary(online: online.count, offline: offline, attention: attention,
-                                 traffic: monitor.traffic, contact: reference, stale: monitor.problem != nil,
-                                 offlineSelected: filter == .offline, attentionSelected: filter == .attention,
-                                 toggleOffline: { filter = filter == .offline ? .all : .offline },
-                                 toggleAttention: { filter = filter == .attention ? .all : .attention })
-                        .padding(.bottom, 6)
-                        .listRowInsets(.vertical, 0)
-                        .listRowInsets(.horizontal, 6)
-                        .listRowBackground(Color.clear)
-                }
-            }
-            let canClearFromSummary = search.isEmpty && monitor.problem == nil &&
-                ((filter == .offline && offline > 0) || (filter == .attention && attention > 0))
-            if filter != .all && !canClearFromSummary {
-                Section {
-                    HStack {
-                        Text(filter.title).font(.headline).lineLimit(1)
-                        Spacer()
-                        Button { filter = .all } label: {
-                            Label("显示全部", systemImage: "xmark.circle.fill")
-                                .frame(minHeight: 44)
-                                .contentShape(.rect)
-                        }
-                            .font(.subheadline)
-                            .buttonStyle(.plain)
-                            .foregroundStyle(Color.pulse)
-                    }
-                    .listRowInsets(.vertical, 0)
-                    .listRowInsets(.horizontal, 6)
-                    .listRowBackground(Color.clear)
-                }
-            }
-            if visible.isEmpty {
-                Section {
-                    if !search.isEmpty {
-                        ContentUnavailableView.search(text: search)
-                    } else {
-                        ContentUnavailableView {
-                            Label(filter == .offline ? "没有离线服务器" : "没有符合条件的服务器",
-                                  systemImage: "line.3.horizontal.decrease.circle")
-                        }
-                    }
-                }
-                .listRowBackground(Color.clear)
-            } else {
-                Section {
-                    ForEach(visible) { server in
-                        let pinned = monitor.pins.contains(server.id)
-                        serverLink(server, dashboard: data, online: server.isOnline(at: reference), pinned: pinned)
-                            .navigationLinkIndicatorVisibility(.hidden)
-                            .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
-                            .listRowInsets(.horizontal, 16)
-                            .listRowInsets(.vertical, 0)
-                            .accessibilityIdentifier("server-" + server.id)
-                            .swipeActions(edge: .leading) { pinButton(server, pinned: pinned) }
-                            .accessibilityAction(named: pinned ? "取消置顶" : "置顶") { monitor.togglePin(server.id) }
-                    }
-                }
-            }
-        }
-        .listSectionSpacing(14)
-        .contentMargins(.top, 6, for: .scrollContent)
-        .onChange(of: data.servers.map(\.id), initial: true) {
-            priorities = data.priorities(at: reference)
-        }
-        .refreshable {
-            await monitor.refresh()
-            priorities = monitor.dashboard?.priorities(at: monitor.lastContact ?? .now)
+            .tint(monitor.group == nil ? .primary : .pulse)
+            .accessibilityIdentifier("scope")
         }
     }
+}
 
-    @ViewBuilder
-    private func serverLink(_ server: Server, dashboard: Dashboard, online: Bool, pinned: Bool) -> some View {
-        let link = NavigationLink(value: server.id) {
-            ServerRow(server: server, online: online, pinned: pinned, dashboard: dashboard)
-        }
-        if online && server.hasLatencyHistory {
-            link.contextMenu {
-                Button("查看详情", systemImage: "chart.xyaxis.line") { path.append(server.id) }
-                pinButton(server, pinned: pinned)
-            } preview: {
-                LatencyPreview(server: server, dashboard: dashboard)
-            }
-        } else {
-            link.contextMenu { pinButton(server, pinned: pinned) }
-        }
-    }
+struct SyncNotice: View {
+    @Environment(Monitor.self) private var monitor
 
-    private func matches(_ servers: [Server], at now: Date) -> [Server] {
-        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        let results = servers.filter { server in
-            if !query.isEmpty {
-                let terms = [server.name, server.region, server.group, server.location].compactMap { $0 }
-                guard terms.contains(where: { $0.localizedStandardContains(query) }) else { return false }
-            }
-            switch filter {
-            case .all: return true
-            case .offline: return !server.isOnline(at: now)
-            case .attention: return server.isOnline(at: now) && server.metrics.needsAttention
-            case .pinned: return monitor.pins.contains(server.id)
-            case .group(let group): return server.group == group
-            }
-        }
-        let order = priorities ?? monitor.dashboard?.priorities(at: now) ?? [:]
-        let pins = monitor.pins
-        func rank(_ server: Server) -> Int { order[server.id] ?? (pins.contains(server.id) ? 2 : 3) }
-        return results.sorted { rank($0) < rank($1) }
-    }
-
-    private func pinButton(_ server: Server, pinned: Bool) -> some View {
-        Button(pinned ? "取消置顶" : "置顶", systemImage: pinned ? "pin.slash" : "pin.fill") {
-            monitor.togglePin(server.id)
-        }
-        .tint(.pulse)
-    }
-
-    private func filterMenu(_ dashboard: Dashboard) -> some View {
-        let groups = Set(dashboard.servers.compactMap(\.group)).sorted()
-        return Menu {
-            Picker("筛选", selection: $filter) {
-                Text("全部服务器").tag(Filter.all)
-                Label("仅离线", systemImage: "exclamationmark.circle").tag(Filter.offline)
-                Label("需关注", systemImage: "exclamationmark.triangle").tag(Filter.attention)
-                Label("仅置顶", systemImage: "pin").tag(Filter.pinned)
-                if groups.count > 1 {
-                    Section("分组") {
-                        ForEach(groups, id: \.self) { group in
-                            Text(group).tag(Filter.group(group))
-                        }
-                    }
+    var body: some View {
+        if let problem = monitor.problem {
+            Button {
+                Task { await monitor.refresh() }
+            } label: {
+                HStack {
+                    Label("数据未更新。" + problem.localizedDescription, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.primary)
+                        .font(.subheadline)
+                    Spacer()
+                    Text("重试").fixedSize()
                 }
+                .frame(minHeight: 44)
             }
-        } label: {
-            Label("筛选", systemImage: filter == .all ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
+            .disabled(monitor.refreshing)
         }
-        .tint(filter == .all ? .primary : .pulse)
-        .accessibilityIdentifier("filter")
     }
 }
 #endif

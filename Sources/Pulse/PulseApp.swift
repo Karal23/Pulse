@@ -13,7 +13,7 @@ struct PulseApp: App {
             Group {
                 if let panel = monitor.panel {
                     Overview(panel: panel)
-                        .id(panel.url)
+                        .id(monitor.sessionID)
                         .task(id: phase == .active ? panel : nil) {
                             if phase == .active { await monitor.watch(panel) }
                         }

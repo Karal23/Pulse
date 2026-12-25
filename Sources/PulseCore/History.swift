@@ -17,12 +17,20 @@ package struct Trend: Sendable {
     package let points: [Point]
     package let mean: Double?
     package let peak: Point?
+    package private(set) var latencyDistribution: (median: Double, p95: Double)?
 
     package init(samples: [Sample], metric: Metric, liveDate: Date? = nil) {
         self.init(readings: samples.map { ($0.date, $0.metrics.value(metric)) }, liveDate: liveDate)
+        if case .ping = metric, points.count >= 100 {
+            let values = points.map(\.value).sorted()
+            let n = values.count
+            // Each observed value has equal weight. P95 uses nearest rank.
+            let median = (values[(n - 1) / 2] + values[n / 2]) / 2
+            latencyDistribution = (median, values[(95 * n + 99) / 100 - 1])
+        }
     }
 
-    package init(readings: [(date: Date, value: Double?)], liveDate: Date? = nil) {
+    package init(readings: [(date: Date, value: Double?)], liveDate: Date? = nil, breaks: Set<Date> = []) {
         let steps = zip(readings, readings.dropFirst()).map { $1.date.timeIntervalSince($0.date) }.sorted()
         let interval = steps.isEmpty ? 0 : steps[steps.count / 2]
         var points: [Point] = []
@@ -34,7 +42,7 @@ package struct Trend: Sendable {
                 continue
             }
             // Never draw through missing samples or a long reporting interruption.
-            if let previous, sample.date != liveDate {
+            if let previous, sample.date != liveDate, !breaks.contains(sample.date) {
                 if sample.date.timeIntervalSince(previous) > max(180, interval * 3) { segment += 1 }
             } else {
                 segment += 1
@@ -146,5 +154,12 @@ package struct HistoryWindow: Sendable {
         let span = domain.upperBound.timeIntervalSince(domain.lowerBound)
         let time = domain.lowerBound.addingTimeInterval(min(max(fraction, 0), 1) * span)
         return samples.min { abs($0.date.timeIntervalSince(time)) < abs($1.date.timeIntervalSince(time)) }
+    }
+
+    package func lastSample(for probe: Probe, in interval: DateInterval) -> Sample? {
+        samples.last {
+            $0.date >= interval.start && $0.date < interval.end &&
+                ($0.metrics.value(.loss(probe)) != nil || $0.metrics.value(.ping(probe)) != nil)
+        }
     }
 }
