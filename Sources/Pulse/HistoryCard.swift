@@ -11,6 +11,9 @@ struct HistoryCard: View {
     let window: HistoryWindow
     let cursor: Date?
     let opening: Bool
+    let scaleWidth: CGFloat
+    @State private var showingStatistics = false
+    @Environment(\.accessibilityReduceMotion) private var reduced
     let inspect: (Double) -> Void
     let jump: (Date) -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -26,11 +29,9 @@ struct HistoryCard: View {
     }
 
     var body: some View {
-        let layout = wide ? AnyLayout(HStackLayout(spacing: 18)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
-        return layout {
-            if !wide { timeline }
-            summary.frame(width: wide ? 142 : nil, alignment: .leading)
-            if wide { timeline }
+        VStack(alignment: .leading, spacing: 8) {
+            timeline
+            summary
         }
         .padding(.top, 6)
     }
@@ -44,12 +45,13 @@ struct HistoryCard: View {
                 .foregroundStyle(.secondary)
                 .padding(.vertical, 6)
         } else {
-            if let distribution = trend.latencyDistribution {
-                let layout = wide || typeSize >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5))
+            if let distribution = trend.latencyDistribution, showingStatistics {
+                let layout = typeSize >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5))
                                                          : AnyLayout(HStackLayout(spacing: 20))
                 layout {
                     statistic(period.label + "中位", distribution.median)
                     statistic("P95", distribution.p95)
+                    Text("\(trend.points.count) 次采样").foregroundStyle(.secondary)
                 }
                 .font(.footnote.monospacedDigit())
                 .accessibilityElement(children: .combine)
@@ -68,15 +70,25 @@ struct HistoryCard: View {
     }
 
     private var statistics: some View {
-        let layout = wide || typeSize >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+        let layout = typeSize >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
                                           : AnyLayout(HStackLayout(spacing: 8))
         return layout {
             if trend.latencyDistribution != nil {
-                Text("\(trend.points.count) 个有效样本").foregroundStyle(.secondary)
+                Button {
+                    withAnimation(reduced ? nil : .smooth(duration: 0.22)) { showingStatistics.toggle() }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text("详细统计")
+                        Image(systemName: "chevron.down").font(.caption2.bold())
+                            .rotationEffect(.degrees(showingStatistics ? 180 : 0))
+                    }
+                    .frame(minHeight: 44).contentShape(.rect)
+                }
+                .accessibilityIdentifier("distribution-" + metric.title(in: dashboard))
             } else {
                 statistic("平均", trend.mean)
             }
-            if !wide && typeSize < .xxLarge { Spacer(minLength: 0) }
+            if typeSize < .xxLarge { Spacer(minLength: 0) }
             if let peak = trend.peak {
                 Button {
                     jump(peak.date)
@@ -111,8 +123,7 @@ struct HistoryCard: View {
             let scale = TrendScale(metric: metric, peak: trend.peak?.value ?? 0)
             MiniTrend(trend: trend, color: metric.traceColor(for: trend), timeRange: window.domain,
                       scale: 0...scale.maximum, cursor: cursor, markLatest: window.latest.value(metric) != nil)
-                .padding(.leading, -4)
-                .padding(.trailing, typeSize >= .xxLarge ? 80 : 60)
+                .padding(.trailing, scaleWidth)
                 .padding(.top, -4)
                 .padding(.bottom, typeSize >= .xxLarge ? 26 : 18)
                 .frame(height: wide ? 120 : 160)
@@ -146,21 +157,11 @@ struct HistoryCard: View {
                     .accessibilityHidden(true)
             }
         }
-        .chartXScale(domain: domain)
-        .chartYScale(domain: 0...scale.maximum)
+        .chartXScale(domain: domain, range: .plotDimension(startPadding: 4, endPadding: 4))
+        .chartYScale(domain: 0...scale.maximum, range: .plotDimension(startPadding: 5, endPadding: 5))
         .chartYAxis {
-            AxisMarks(position: .trailing, values: scale.ticks) { axis in
+            AxisMarks(values: scale.ticks) { _ in
                 AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [3,3]))
-                AxisValueLabel {
-                    if let value = axis.as(Double.self) {
-                        Text(Format.decimal(value / scale.divisor, digits: 2) + scale.unit).font(.caption2)
-                            .monospacedDigit()
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.72)
-                            .frame(width: typeSize >= .xxLarge ? 76 : 56, alignment: .leading)
-                            .padding(.leading, 4)
-                    }
-                }
             }
         }
         .chartXAxis {
@@ -179,6 +180,19 @@ struct HistoryCard: View {
             GeometryReader { geometry in
                 if let plot = proxy.plotFrame {
                     let frame = geometry[plot]
+                    let origin = frame.minX + 4
+                    let width = max(1, frame.width - 8)
+                    ForEach(scale.ticks, id: \.self) { value in
+                        if let y = proxy.position(forY: value) {
+                            Text(Format.decimal(value / scale.divisor, digits: 2) + scale.unit)
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1).minimumScaleFactor(0.72)
+                                .frame(width: scaleWidth, alignment: .leading)
+                                .position(x: frame.maxX + scaleWidth * 0.5, y: frame.minY + y)
+                                .accessibilityHidden(true)
+                        }
+                    }
                     // Dragging moves only the overlay. Rebuilding the chart's
                     // marks per event can put its selection behind the labels.
                     if let cursor, let x = proxy.position(forX: cursor) {
@@ -202,16 +216,17 @@ struct HistoryCard: View {
                         .contentShape(.rect)
                         .onTapGesture { location in
                             if frame.contains(location) {
-                                inspect((location.x - frame.minX) / max(1, frame.width))
+                                inspect((location.x - origin) / width)
                             }
                         }
                         .gesture(ScrubGesture { x in
-                            inspect((x - frame.minX) / max(1, frame.width))
+                            inspect((x - origin) / width)
                         })
                 }
             }
         }
         .chartLegend(.hidden)
+        .padding(.trailing, scaleWidth)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .frame(height: wide ? 120 : 160)
         .accessibilityLabel(metric.title(in: dashboard) + "趋势")
@@ -236,21 +251,26 @@ struct HistoryCard: View {
 struct PeriodPicker: View {
     @Binding var period: Period
     let privateAccess: Bool
-    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        let picker = Picker("时间范围", selection: $period) {
-            ForEach(Period.allCases.filter { privateAccess || $0 != .week }, id: \.self) { range in
-                Text(range.label).tag(range)
+        Menu {
+            Picker("时间范围", selection: $period) {
+                ForEach(Period.allCases.filter { privateAccess || $0 != .week }, id: \.self) { range in
+                    Text(range.label).tag(range)
+                }
             }
+        } label: {
+            HStack(spacing: 4) {
+                Text("近 " + period.label)
+                Image(systemName: "chevron.down").font(.caption.bold())
+            }
+            .font(.subheadline.weight(.medium))
+            .frame(minHeight: 44)
+            .contentShape(.rect)
         }
+        .accessibilityLabel("时间范围")
+        .accessibilityValue(period.label)
         .accessibilityIdentifier("period")
-        if typeSize.isAccessibilitySize {
-            picker.pickerStyle(.menu)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-        } else {
-            picker.pickerStyle(.segmented)
-        }
     }
 }
 #endif

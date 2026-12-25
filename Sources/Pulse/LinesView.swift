@@ -114,7 +114,7 @@ struct LinesView: View {
         .background(Color(uiColor: .systemBackground))
         .navigationTitle("线路")
         .navigationSubtitle(scope)
-        .toolbarTitleDisplayMode(.inlineLarge)
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) { ScopeMenu(groups: dashboard.groups) }
             ToolbarItem(placement: .topBarTrailing) {

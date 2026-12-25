@@ -2,7 +2,40 @@
 import SwiftUI
 import PulseCore
 
+enum AppAppearance: String, CaseIterable {
+    case system, light, dark
+
+    var scheme: ColorScheme? {
+        switch self {
+        case .system: nil
+        case .light: .light
+        case .dark: .dark
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .system: "跟随系统"
+        case .light: "浅色"
+        case .dark: "深色"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .system: "circle.lefthalf.filled"
+        case .light: "sun.max.fill"
+        case .dark: "moon.fill"
+        }
+    }
+}
+
 extension Color {
+    static let gauge = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.63, green: 0.75, blue: 0.88, alpha: 1)
+            : UIColor(red: 0.29, green: 0.43, blue: 0.59, alpha: 1)
+    })
     static let pulse = Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark
             ? UIColor(red: 0.30, green: 0.69, blue: 1, alpha: 1)
@@ -15,7 +48,7 @@ extension Color {
     })
     static let amber = Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark
-            ? .systemOrange
+            ? UIColor(red: 1, green: 0.68, blue: 0.27, alpha: 1)
             : UIColor(red: 0.72, green: 0.31, blue: 0, alpha: 1)
     })
     static let alertRed = Color(uiColor: UIColor { traits in
@@ -75,8 +108,8 @@ extension Server {
 }
 
 extension Measurements {
-    func alerts(in dashboard: Dashboard) -> [String] {
-        let resources = Metric.resources.compactMap { metric -> String? in
+    func alerts(in dashboard: Dashboard, includingResources: Bool = true) -> [String] {
+        let resources = (includingResources ? Metric.resources : []).compactMap { metric -> String? in
             let number = value(metric)
             guard metric.needsAttention(number) else { return nil }
             return metric.title(in: dashboard) + " " + Format.percent(number, digits: 1)
@@ -84,7 +117,7 @@ extension Measurements {
         let lines = activeProbes.compactMap { probe -> String? in
             let number = value(.loss(probe))
             guard Metric.loss(probe).needsAttention(number) else { return nil }
-            return dashboard.name(for: probe) + "丢包 " + Format.percent(number, digits: 1)
+            return dashboard.name(for: probe) + ((number ?? 0) >= 100 ? "全丢包" : "丢包 " + Format.percent(number, digits: 1))
         }
         return resources + lines
     }
@@ -112,6 +145,11 @@ enum Format {
         return decimal(input, digits: digits) + "%"
     }
 
+    static func share(_ input: Double) -> String {
+        if input > 99, input < 100 { return ">99%" }
+        return percent(input)
+    }
+
     static func speed(_ input: Double?) -> (value: String, unit: String) {
         guard var amount = input else { return ("—", "") }
         var index = 0
@@ -125,6 +163,11 @@ enum Format {
     }
 
     static func bytes(_ input: Double) -> String {
+        let size = byteParts(input)
+        return size.value + " " + size.unit
+    }
+
+    static func byteParts(_ input: Double) -> (value: String, unit: String) {
         var amount = input
         var index = 0
         let units = ["B", "KB", "MB", "GB", "TB", "PB"]
@@ -132,7 +175,7 @@ enum Format {
             amount /= 1024
             index += 1
         }
-        return decimal(amount, digits: amount >= 100 ? 0 : 1) + " " + units[index]
+        return (decimal(amount, digits: amount >= 100 ? 0 : 1), units[index])
     }
 
     static func metric(_ metric: Metric, _ input: Double?) -> String {

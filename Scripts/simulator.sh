@@ -26,4 +26,4 @@ PY
 ldid -S"$run/sim.plist" "$app/Pulse"
 x86sim --phone pro install "$app"
 x86sim --phone pro launch --terminate-running-process cc.pulsemonitor.Pulse.sim
-x86sim --phone pro wait app 150 > "$run/launch.log"
+x86sim --phone pro wait-for Pulse --timeout 150 > "$run/launch.log"

@@ -40,6 +40,25 @@ package struct Cluster: Sendable {
         Transfer(metric: metric, servers: online)
     }
 
+    // Directional counters can be absent independently. Keep the reported
+    // portion, including each offline machine's last known reading.
+    package var monthlyTraffic: (bytes: Double?, complete: Bool) {
+        let values = members.flatMap { [$0.metrics[.net_rx_monthly], $0.metrics[.net_tx_monthly]] }
+            .compactMap { $0 }
+        return (values.isEmpty ? nil : values.reduce(0, +), values.count == members.count * 2)
+    }
+
+    // An incomplete set of reports can't establish which machine accounts
+    // for most of the traffic. A single server or an exact tie isn't news.
+    package var mainTransfer: (server: Server, metric: Metric, percent: Double)? {
+        guard online.count > 1 else { return nil }
+        let flows = [transfer(.download), transfer(.upload)]
+        guard let flow = flows.max(by: { ($0.total ?? 0) < ($1.total ?? 0) }),
+              flow.nodes.count == online.count, let node = flow.leader,
+              let share = flow.share(of: node), share > 50 else { return nil }
+        return (node.server, flow.metric, share)
+    }
+
     package func activity(_ metric: Activity) -> Activity.Reading {
         let samples = online.compactMap { server in
             metric.value(server).map { (server: server, value: $0) }

@@ -2,16 +2,92 @@
 import SwiftUI
 import PulseCore
 
-struct ServerRow: View {
+extension Server {
+    func matches(_ query: String) -> Bool {
+        [name, region, group, location].compactMap { $0 }.contains { $0.localizedStandardContains(query) }
+    }
+}
+
+struct ServerLink: View {
+    enum Style { case home(Namespace.ID), compact, complete }
+
+    let server: Server
+    let online: Bool
+    let dashboard: Dashboard
+    let style: Style
+    let rise: LineSurvey.Line?
+    @Binding var path: NavigationPath
+    @Environment(Monitor.self) private var monitor
+
+    private var pinned: Bool { monitor.pins.contains(server.id) }
+
+    var body: some View {
+        Group {
+            if online && server.hasLatencyHistory {
+                link.contextMenu {
+                    Button("查看详情", systemImage: "chart.xyaxis.line") { path.append(server.id) }
+                    pinButton
+                } preview: {
+                    LatencyPreview(server: server, dashboard: dashboard)
+                }
+            } else {
+                link.contextMenu { pinButton }
+            }
+        }
+        .navigationLinkIndicatorVisibility(.hidden)
+        .accessibilityIdentifier("server-" + server.id)
+        .swipeActions(edge: .leading) { pinButton }
+        .accessibilityAction(named: pinned ? "取消置顶" : "置顶") { monitor.togglePin(server.id) }
+    }
+
+    @ViewBuilder private var link: some View {
+        let content = ServerRow(server: server, online: online, pinned: pinned,
+                                dashboard: dashboard, style: style, rise: rise)
+        if case .home(let cards) = style {
+            NavigationLink(value: HomeRoute.server(server.id)) {
+                content.padding(.horizontal, 16)
+                    .background(Color.surface, in: .rect(cornerRadius: 23))
+                    .contentShape(.rect(cornerRadius: 23))
+            }
+                .buttonStyle(ServerPress())
+                .matchedTransitionSource(id: server.id, in: cards) { source in
+                    source.background(Color.surface).clipShape(.rect(cornerRadius: 22))
+                }
+        } else {
+            NavigationLink(value: server.id) { content }
+        }
+    }
+
+    private var pinButton: some View {
+        Button(pinned ? "取消置顶" : "置顶", systemImage: pinned ? "pin.slash" : "pin.fill") {
+            monitor.togglePin(server.id)
+        }
+        .tint(.pulse)
+    }
+}
+
+private struct ServerPress: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduced
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(!reduced && configuration.isPressed ? 0.975 : 1)
+            .opacity(configuration.isPressed ? 0.86 : 1)
+            .animation(reduced ? nil : .snappy(duration: 0.20), value: configuration.isPressed)
+    }
+}
+
+private struct ServerRow: View {
     let server: Server
     let online: Bool
     let pinned: Bool
     let dashboard: Dashboard
-    let compact: Bool
+    let style: ServerLink.Style
     let rise: LineSurvey.Line?
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .headline) private var onlineDotSize: CGFloat = 9
 
     private var flagged: Bool { online && server.metrics.needsAttention }
     private var probes: [Probe] { server.metrics.activeProbes }
@@ -19,7 +95,11 @@ struct ServerRow: View {
 
     var body: some View {
         Group {
-            if compact { comparison } else { expanded }
+            switch style {
+            case .compact: comparison
+            case .home: expanded(showLines: false)
+            case .complete: expanded(showLines: true)
+            }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel([server.name, pinned ? "置顶" : "", online ? "在线" : "离线",
@@ -27,11 +107,12 @@ struct ServerRow: View {
         .accessibilityValue(spokenValue)
     }
 
-    private var expanded: some View {
+    private func expanded(showLines: Bool) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             header
-            if flagged {
-                Text(server.metrics.alerts(in: dashboard).joined(separator: typeSize.isAccessibilitySize ? "\n" : " · "))
+            let alerts = flagged ? server.metrics.alerts(in: dashboard, includingResources: showLines) : []
+            if !alerts.isEmpty {
+                Text(alerts.joined(separator: typeSize.isAccessibilitySize ? "\n" : " · "))
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Color.amber)
                     .fixedSize(horizontal: false, vertical: true)
@@ -40,12 +121,14 @@ struct ServerRow: View {
             if typeSize.isAccessibilitySize { subtitle }
             if online {
                 measurements
-                if !probes.isEmpty { lines.padding(.top, 4) }
+                if showLines && !probes.isEmpty { lines.padding(.top, 4) }
             } else {
                 offline
             }
         }
         .padding(.vertical, 14)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.28), value: flagged)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.28), value: rise != nil)
     }
 
     private var comparison: some View {
@@ -115,12 +198,16 @@ struct ServerRow: View {
 
     private var delay: String? {
         guard let rise, let difference = rise.increase else { return nil }
-        return dashboard.name(for: rise.probe) + " 延迟较中位高 " + Format.decimal(difference) + "\u{00a0}ms"
+        let name = dashboard.name(for: rise.probe)
+        if case .home = style {
+            return name + "延迟升至 " + Format.metric(.ping(rise.probe), rise.latest.ping)
+        }
+        return name + " 延迟较中位高 " + Format.decimal(difference) + "\u{00a0}ms"
     }
 
     @ViewBuilder private var delayNotice: some View {
         if let delay {
-            Text(delay).font(.footnote.weight(.medium)).foregroundStyle(Color.pulse)
+            Text(delay).font(.footnote.weight(.medium)).foregroundStyle(Color.amber)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -137,9 +224,9 @@ struct ServerRow: View {
 
     private var header: some View {
         HStack(alignment: typeSize.isAccessibilitySize ? .firstTextBaseline : .center, spacing: 8) {
-            Image(systemName: !online ? "minus.circle.fill" : flagged ? "exclamationmark.triangle.fill" : "circle.fill")
-                .font(online && !flagged ? .system(size: 9) : .footnote.bold())
-                .foregroundStyle(!online ? Color.alertRed : flagged ? Color.amber : Color.ocean)
+            Image(systemName: !online ? "minus.circle.fill" : flagged || rise != nil ? "exclamationmark.triangle.fill" : "circle.fill")
+                .font(online && !flagged && rise == nil ? .system(size: onlineDotSize) : .footnote.bold())
+                .foregroundStyle(!online ? Color.alertRed : flagged || rise != nil ? Color.amber : Color.ocean)
             if typeSize.isAccessibilitySize {
                 name.frame(maxWidth: .infinity, alignment: .leading)
             } else {
@@ -167,7 +254,8 @@ struct ServerRow: View {
     private var name: some View {
         HStack(spacing: 6) {
             Text(server.name).font(.headline).lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-            if pinned { Image(systemName: "pin.fill").font(.caption).foregroundStyle(Color.pulse) }
+            if pinned { Image(systemName: "pin.fill").font(.caption).foregroundStyle(Color.pulse)
+                    .transition(.scale.combined(with: .opacity)) }
         }
     }
 
@@ -203,8 +291,8 @@ struct ServerRow: View {
             }
             if !stacked { Divider() }
             VStack(alignment: .leading, spacing: 5) {
-                rate(.upload)
                 rate(.download)
+                rate(.upload)
             }
             .frame(width: stacked ? nil : 109, alignment: .leading)
         }
@@ -214,7 +302,7 @@ struct ServerRow: View {
     private func resource(_ metric: Metric) -> some View {
         let value = server.metrics.value(metric)
         let high = metric.needsAttention(value)
-        let tint = high ? Color.amber : metric.tint
+        let tint = high ? Color.amber : Color.gauge
         let layout = typeSize.isAccessibilitySize ? AnyLayout(HStackLayout(spacing: 6))
                                                    : AnyLayout(VStackLayout(alignment: .leading, spacing: 1))
         return VStack(alignment: .leading, spacing: 5) {
@@ -222,7 +310,7 @@ struct ServerRow: View {
                 Text(metric.title(in: dashboard)).foregroundStyle(.secondary).font(.footnote)
                 if typeSize.isAccessibilitySize { Spacer() }
                 LiveNumber(Format.percent(value))
-                    .font(.system(.body, design: .rounded, weight: .semibold))
+                    .font(.system(.body, design: .rounded, weight: high ? .bold : .semibold))
                     .foregroundStyle(high ? Color.amber : Color.primary)
             }
             .lineLimit(1)

@@ -251,7 +251,7 @@ final class PreviewProtocol: URLProtocol {
             // The varied fleet has different capacities and probe assignments.
             if let total = latest["ram_total"] as? Int, let used = latest["ram_used"] as? Int {
                 row["ram_total"] = total
-                row["ram_used"] = max(0, Double(used) + wave * Double(total) / 100)
+                row["ram_used"] = min(Double(total), max(0, Double(used) + wave * Double(total) / 100))
                 row["disk_total"] = latest["disk_total"]
                 row["disk_used"] = max(0, Double(latest["disk_used"] as? Int ?? 0) - (119 - x) * 4)
                 let samples = latest["ping"] as? [[String: Any]] ?? []

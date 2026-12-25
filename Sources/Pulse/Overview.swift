@@ -2,18 +2,21 @@
 import SwiftUI
 import PulseCore
 
+enum HomeRoute: Hashable {
+    case server(String)
+    case statistics
+    case comparison(NodeFilter)
+    case lines(Probe?)
+}
+
 struct Overview: View {
     let panel: Panel
     @Environment(Monitor.self) private var monitor
+    @Environment(\.colorScheme) private var scheme
     @State private var editing = false
-    @State private var tab: SectionID = .cluster
-    @State private var nodeFilter: NodeFilter = .all
-    @State private var nodeSearch = ""
-    @State private var nodePath: [String] = []
-    @State private var lineID = UUID()
-    @State private var initialProbe: Probe?
-
-    private enum SectionID { case cluster, nodes, lines }
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var path = NavigationPath()
+    @Namespace private var cards
 
     var body: some View {
         Group {
@@ -25,84 +28,66 @@ struct Overview: View {
         }
         .sheet(isPresented: $editing) {
             ConnectionView(panel: panel)
+                .preferredColorScheme(scheme)
         }
         .onChange(of: monitor.dashboard == nil) {
-            if monitor.dashboard == nil { showCluster() }
+            if monitor.dashboard == nil { path = NavigationPath() }
         }
-        .onChange(of: monitor.group) {
-            initialProbe = nil
-            nodePath = []
-            nodeFilter = .all
-            nodeSearch = ""
-        }
-    }
-
-    private func showCluster() {
-        nodeFilter = .all
-        nodeSearch = ""
-        nodePath = []
-        tab = .cluster
     }
 
     private func workspace(_ data: Dashboard) -> some View {
         let cluster = Cluster(data, at: monitor.lastContact ?? .now, group: monitor.group)
         let survey = LineSurvey(cluster: cluster, window: data.window)
-        return TabView(selection: $tab) {
-            Tab("集群", systemImage: "chart.bar.xaxis", value: SectionID.cluster) {
-                NavigationStack {
-                    FleetSummary(cluster: cluster, dashboard: data, survey: survey) { filter in
-                        nodePath = []
-                        nodeSearch = ""
-                        nodeFilter = filter
-                        tab = .nodes
-                    } showLines: { probe in
-                        initialProbe = probe
-                        lineID = UUID()
-                        tab = .lines
-                    }
-                    .navigationTitle("集群")
-                    .navigationSubtitle(panel.title)
-                    .toolbarTitleDisplayMode(.inlineLarge)
-                    .toolbar {
-                        ToolbarItem(placement: .topBarTrailing) { ScopeMenu(groups: data.groups) }
-                        ToolbarItem(placement: .topBarTrailing) { settings }
-                    }
-                    .navigationDestination(for: Metric.self) { metric in
-                        if metric.isSpeed {
-                            TransferDetail(cluster: cluster)
+        let rises = survey.elevated
+        return NavigationStack(path: $path) {
+            HomeView(cluster: cluster, dashboard: data, survey: survey, cards: cards, path: $path)
+                .navigationTitle("Pulse")
+                .navigationSubtitle(panel.title)
+                .toolbarTitleDisplayMode(.inlineLarge)
+                .toolbar { if path.isEmpty { ToolbarItem(placement: .topBarTrailing) { settings } } }
+                .navigationDestination(for: HomeRoute.self) { route in
+                    switch route {
+                    case .server(let id):
+                        if reduced {
+                            ServerDetail(id: id, panel: panel, rises: rises)
                         } else {
-                            ResourceDetail(usage: cluster.resource(metric), cluster: cluster, dashboard: data)
+                            ServerDetail(id: id, panel: panel, rises: rises)
+                                .navigationTransition(.zoom(sourceID: id, in: cards))
                         }
+                    case .statistics:
+                        FleetSummary(cluster: cluster, dashboard: data, survey: survey) { filter in
+                            path.append(HomeRoute.comparison(filter))
+                        } showLines: { probe in
+                            path.append(HomeRoute.lines(probe))
+                        }
+                        .navigationTitle("统计")
+                        .navigationSubtitle(cluster.group == nil ? panel.title : cluster.scopeTitle)
+                        .navigationBarTitleDisplayMode(.inline)
+                    case .comparison(let filter):
+                        NodeDirectory(cluster: cluster, dashboard: data, survey: survey,
+                                      filter: filter, path: $path)
+                    case .lines(let probe):
+                        LinesView(cluster: cluster, dashboard: data, survey: survey, initialProbe: probe)
                     }
-                    .navigationDestination(for: String.self) { id in
-                        ServerDetail(id: id, panel: panel)
+                }
+                .navigationDestination(for: String.self) { id in
+                    ServerDetail(id: id, panel: panel, rises: rises)
+                }
+                .navigationDestination(for: LineDestination.self) { line in
+                    ServerDetail(id: line.server, panel: panel, rises: rises, focus: line)
+                }
+                .navigationDestination(for: Metric.self) { metric in
+                    if metric.isSpeed {
+                        TransferDetail(cluster: cluster)
+                    } else {
+                        ResourceDetail(usage: cluster.resource(metric), cluster: cluster, dashboard: data)
                     }
                 }
-            }
-            Tab("节点", systemImage: "server.rack", value: SectionID.nodes) {
-                NavigationStack(path: $nodePath) {
-                    NodeDirectory(cluster: cluster, dashboard: data, survey: survey, filter: $nodeFilter,
-                                  search: $nodeSearch, path: $nodePath)
-                        .navigationDestination(for: String.self) { id in
-                            ServerDetail(id: id, panel: panel)
-                        }
-                }
-            }
-            Tab("线路", systemImage: "waveform.path.ecg", value: SectionID.lines) {
-                NavigationStack {
-                    LinesView(cluster: cluster, dashboard: data, survey: survey, initialProbe: initialProbe)
-                        .navigationDestination(for: LineDestination.self) { line in
-                            ServerDetail(id: line.server, panel: panel, focus: line)
-                        }
-                }
-                .id(lineID)
-            }
         }
-        .id(monitor.group)
     }
 
     private var settings: some View {
-        Button("面板设置", systemImage: "gearshape") { editing = true }
+        Button("设置", systemImage: "gearshape") { editing = true }
             .tint(.primary)
             .accessibilityIdentifier("settings")
     }
@@ -141,6 +126,7 @@ struct Overview: View {
 
 struct ScopeMenu: View {
     let groups: [String]
+    var fullWidth = false
     @Environment(Monitor.self) private var monitor
 
     private func name(_ group: String) -> String { group.isEmpty ? "未分组" : group }
@@ -154,12 +140,14 @@ struct ScopeMenu: View {
                 }
             } label: {
                 HStack(spacing: 5) {
-                    Text(monitor.group.map(name) ?? "全部分组").lineLimit(1).truncationMode(.tail)
-                        .frame(maxWidth: 112)
+                    Text(monitor.group.map(name) ?? "全部分组").lineLimit(fullWidth ? nil : 1)
+                        .frame(maxWidth: fullWidth ? nil : 112)
                     Image(systemName: "chevron.down").font(.caption.bold())
                 }
                 .font(.subheadline.weight(.medium))
-                .fixedSize(horizontal: true, vertical: false)
+                .fixedSize(horizontal: !fullWidth, vertical: true)
+                .frame(minHeight: 44)
+                .contentShape(.rect)
             }
             .tint(monitor.group == nil ? .primary : .pulse)
             .accessibilityIdentifier("scope")

@@ -67,6 +67,42 @@ private func samplePanel() throws -> Dashboard {
     #expect(trace.rate(.download) == nil)
 }
 
+@Test func homeSeparatesMonthlyCountersFromLiveRates() throws {
+    let data = try JSONDecoder().decode(Dashboard.self, from: Data("""
+    {"servers":[
+      {"id":"a","server_group":"A","last_updated":1800000000,"net_in_speed":10,"net_out_speed":90,
+        "net_tx_monthly":100,"net_rx_monthly":200},
+      {"id":"b","server_group":"A","last_updated":1800000000,"net_in_speed":50,"net_out_speed":10,
+        "net_tx_monthly":0,"net_rx_monthly":20},
+      {"id":"c","server_group":"B","last_updated":1799999000,"net_in_speed":500,"net_rx_monthly":15}
+    ]}
+    """.utf8))
+    let all = Cluster(data, at: contact)
+    #expect(all.monthlyTraffic.bytes == 335)
+    #expect(!all.monthlyTraffic.complete)
+    #expect(all.mainTransfer?.metric == .upload)
+    #expect(all.mainTransfer?.server.id == "a")
+    #expect(all.mainTransfer?.percent == 90)
+    let a = Cluster(data, at: contact, group: "A")
+    #expect(a.monthlyTraffic.bytes == 320)
+    #expect(a.monthlyTraffic.complete)
+    #expect(Cluster(data, at: contact, group: "B").mainTransfer == nil)
+    let partial = Cluster(try samplePanel(), at: contact)
+    #expect(partial.monthlyTraffic.bytes == nil)
+    #expect(partial.mainTransfer == nil)
+}
+
+@Test func homeAvoidsRankingAnIdleOrTiedPair() throws {
+    let data = try JSONDecoder().decode(Dashboard.self, from: Data("""
+    {"servers":[
+      {"id":"a","server_group":"A","last_updated":1800000000,"net_in_speed":100,"net_out_speed":0},
+      {"id":"b","server_group":"B","last_updated":1800000000,"net_in_speed":100,"net_out_speed":0}
+    ]}
+    """.utf8))
+    #expect(Cluster(data, at: contact).mainTransfer == nil)
+    #expect(Cluster(data, at: contact, group: "A").mainTransfer == nil)
+}
+
 @Test func alignProbeWindowsWithoutInventingLossOrLatency() throws {
     let panel = try JSONDecoder().decode(Dashboard.self, from: Data("""
     {"sysConfig":{"latency_window":{"points":4,"hours":1},"custom_ct_name":"同名","custom_cu_name":"同名"},

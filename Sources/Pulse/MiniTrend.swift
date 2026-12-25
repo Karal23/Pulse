@@ -37,7 +37,7 @@ struct MiniTrend: View {
                 for i in 1...3 {
                     let tick = margin + CGFloat(i) * (size.width - margin * 2) / 4
                     ticks.move(to: CGPoint(x: tick, y: margin))
-                    ticks.addLine(to: CGPoint(x: tick, y: bottom))
+                    ticks.addLine(to: CGPoint(x: tick, y: size.height - margin))
                 }
                 context.stroke(ticks, with: .color(.secondary.opacity(0.24)),
                                style: StrokeStyle(lineWidth: 0.7, dash: [2, 3]))

@@ -111,17 +111,15 @@ struct TransferDetail: View {
         let traffic = monitor.traffic
         let upload = traffic.trend(.upload)
         let download = traffic.trend(.download)
-        let scale = 0.0...max(1, upload.peak?.value ?? 0, download.peak?.value ?? 0)
         return VStack(alignment: .leading, spacing: 7) {
             total(.upload, peak: upload.peak)
-            VStack(spacing: 0) {
-                MiniTrend(trend: upload, color: Metric.upload.tint, timeRange: traffic.domain,
-                          scale: scale, grid: true)
-                Divider()
-                MiniTrend(trend: download, color: Metric.download.tint, timeRange: traffic.domain,
-                          scale: scale, grid: true, flipped: true)
+            if max(upload.points.count, download.points.count) > 1 {
+                TrafficRibbon(traffic: traffic)
+            } else if !cluster.online.isEmpty {
+                Text("收到下一次上报后显示曲线")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 44)
             }
-            .frame(height: 124)
             total(.download, peak: download.peak)
             Divider().padding(.vertical, 4)
             connections(cluster.activity(.tcp).total, cluster.activity(.udp).total, totals: true)
@@ -199,4 +197,47 @@ struct TransferDetail: View {
         }
     }
 }
+
+// The chart moves the observed time interval, never the measurements.
+private struct TrafficRibbon: View {
+    let traffic: Traffic
+    @Environment(\.accessibilityReduceMotion) private var reduced
+
+    var body: some View {
+        let up = traffic.trend(.upload)
+        let down = traffic.trend(.download)
+        let maximum = max(1, up.peak?.value ?? 0, down.peak?.value ?? 0)
+        ZStack {
+            Divider()
+            if let end = traffic.domain?.upperBound {
+                ShiftedPlot(up: up, down: down, end: end.timeIntervalSinceReferenceDate, maximum: maximum)
+                    .animation(reduced ? nil : .smooth(duration: 0.45), value: end)
+            }
+        }
+        .frame(height: 124)
+        .contentShape(.rect)
+        .clipped()
+    }
+
+    private struct ShiftedPlot: View, Animatable {
+        let up: Trend
+        let down: Trend
+        var end: Double
+        var maximum: Double
+        nonisolated var animatableData: AnimatablePair<Double, Double> {
+            get { AnimatablePair(end, maximum) }
+            set { (end, maximum) = (newValue.first, newValue.second) }
+        }
+
+        var body: some View {
+            let now = Date(timeIntervalSinceReferenceDate: end)
+            let domain = now.addingTimeInterval(-60)...now
+            VStack(spacing: 0) {
+                MiniTrend(trend: up, color: Metric.upload.tint, timeRange: domain, scale: 0...max(1, maximum), grid: true)
+                MiniTrend(trend: down, color: Metric.download.tint, timeRange: domain, scale: 0...max(1, maximum), grid: true, flipped: true)
+            }
+        }
+    }
+}
+
 #endif

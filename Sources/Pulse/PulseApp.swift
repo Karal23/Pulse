@@ -5,6 +5,7 @@ import PulseCore
 @main
 struct PulseApp: App {
     @State private var monitor = Monitor()
+    @AppStorage("appearance") private var appearance = AppAppearance.system
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -28,6 +29,7 @@ struct PulseApp: App {
             }
             .environment(monitor)
             .tint(.pulse)
+            .preferredColorScheme(appearance.scheme)
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: monitor.panel == nil)
             .alert("无法保存设置", isPresented: Binding(
                 get: { monitor.storageError != nil },

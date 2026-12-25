@@ -7,6 +7,8 @@ struct ConnectionView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.verticalSizeClass) private var sizeClass
+    @Environment(\.dynamicTypeSize) private var type
+    @AppStorage("appearance") private var appearance = AppAppearance.system
     @State private var address: String
     @State private var secret: String
     @State private var submitting = false
@@ -61,7 +63,7 @@ struct ConnectionView: View {
                     VStack(spacing: 14) {
                         VStack(spacing: 0) {
                             addressField.padding(.vertical, 6)
-                            Divider().padding(.leading, 38)
+                            Divider().padding(.leading, type.isAccessibilitySize ? 0 : 38)
                             secretField.padding(.vertical, 6)
                         }
                         .padding(.horizontal, 16)
@@ -105,17 +107,54 @@ struct ConnectionView: View {
                 .background(Color.page)
                 .ignoresSafeArea()
         }
+        .overlay(alignment: .topTrailing) {
+            Menu {
+                appearancePicker
+            } label: {
+                Image(systemName: appearance.symbol)
+                    .font(.title3)
+                    .frame(width: 44, height: 44)
+                    .contentShape(.rect)
+            }
+            .foregroundStyle(.primary)
+            .accessibilityLabel("外观")
+            .accessibilityValue(appearance.title)
+            .accessibilityIdentifier("welcomeAppearance")
+            .padding(.trailing, 16)
+        }
         .onAppear {
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.65)) { appeared = true }
         }
     }
 
+    private var appearancePicker: some View {
+        Picker("外观", selection: $appearance) {
+            ForEach(AppAppearance.allCases, id: \.self) { option in
+                Text(option.title).tag(option)
+            }
+        }
+        .accessibilityIdentifier("appearance")
+    }
+
+    private var edited: Bool {
+        address != original?.url.absoluteString || secret != original?.password
+    }
+
     private var editor: some View {
         NavigationStack {
             Form {
+                Section("外观") {
+                    if type.isAccessibilitySize {
+                        appearancePicker.pickerStyle(.inline).labelsHidden()
+                    } else {
+                        appearancePicker.pickerStyle(.segmented)
+                    }
+                }
                 Section {
                     addressField
                     secretField
+                } header: {
+                    Text("面板")
                 } footer: {
                     Text("公开面板可留空口令。仅使用只读 App 口令，地址和口令保存在本机钥匙串。")
                 }
@@ -137,16 +176,17 @@ struct ConnectionView: View {
                         }
                 }
             }
-            .navigationTitle("面板设置")
+            .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消", systemImage: "xmark", role: .cancel) { dismiss() }
+                    Button(edited ? "取消" : "关闭", systemImage: "xmark", role: .cancel) { dismiss() }
+                        .accessibilityIdentifier("closeSettings")
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     if submitting { ProgressView() }
-                    else {
-                        Button("保存", systemImage: "checkmark", role: .confirm, action: submit)
+                    else if edited {
+                        Button("保存面板", systemImage: "checkmark", role: .confirm, action: submit)
                             .disabled(!canSubmit)
                             .accessibilityIdentifier("savePanel")
                     }
@@ -157,8 +197,10 @@ struct ConnectionView: View {
 
     private var addressField: some View {
         HStack(spacing: 14) {
-            Image(systemName: "globe").foregroundStyle(.secondary).frame(width: 24).accessibilityHidden(true)
-            TextField("面板域名或 HTTPS 地址", text: $address)
+            if !type.isAccessibilitySize {
+                Image(systemName: "globe").foregroundStyle(.secondary).frame(width: 24).accessibilityHidden(true)
+            }
+            TextField(type.isAccessibilitySize ? "面板地址" : "面板域名或 HTTPS 地址", text: $address)
                 .keyboardType(.URL)
                 .textContentType(.URL)
                 .textInputAutocapitalization(.never)
@@ -174,7 +216,9 @@ struct ConnectionView: View {
 
     private var secretField: some View {
         HStack(spacing: 14) {
-            Image(systemName: "key").foregroundStyle(.secondary).frame(width: 24).accessibilityHidden(true)
+            if !type.isAccessibilitySize {
+                Image(systemName: "key").foregroundStyle(.secondary).frame(width: 24).accessibilityHidden(true)
+            }
             SecureField("App 口令（可选）", text: $secret)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()

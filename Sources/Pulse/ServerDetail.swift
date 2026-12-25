@@ -6,17 +6,20 @@ struct ServerDetail: View {
     let id: String
     let panel: Panel
     let focus: LineDestination?
+    let rises: [Probe: LineSurvey.Line]
     @Environment(Monitor.self) private var monitor
     @Environment(\.scenePhase) private var phase
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var period = Period.hour
     @State private var samples: [Sample] = []
     @State private var historyError: String?
     @State private var historyTime: Date?
     @State private var requestID = UUID()
 
-    init(id: String, panel: Panel, focus: LineDestination? = nil) {
+    init(id: String, panel: Panel, rises: [LineSurvey.Line], focus: LineDestination? = nil) {
         self.id = id
         self.panel = panel
+        self.rises = Dictionary(uniqueKeysWithValues: rises.filter { $0.server.id == id }.map { ($0.probe, $0) })
         self.focus = focus
         if let start = focus?.interval?.start {
             let age = Date.now.timeIntervalSince(start)
@@ -28,7 +31,7 @@ struct ServerDetail: View {
         if let dashboard = monitor.dashboard, let server = dashboard.server(id: id) {
             let pinned = monitor.pins.contains(id)
             let window = HistoryWindow(history: samples, server: server, period: period, fetched: historyTime ?? .now)
-            ComparisonList(dashboard: dashboard, server: server, live: window, focus: focus, period: $period,
+            MachineSnapshot(dashboard: dashboard, server: server, live: window, focus: focus, rises: rises, period: $period,
                            privateAccess: !panel.password.isEmpty, loaded: historyTime != nil,
                            issue: historyError, retry: { requestID = UUID() })
                 .refreshable {
@@ -36,7 +39,7 @@ struct ServerDetail: View {
                     await monitor.refresh()
                 }
                 .navigationTitle(server.name)
-                .navigationBarTitleDisplayMode(.inline)
+                .navigationBarTitleDisplayMode(typeSize.isAccessibilitySize ? .inline : .large)
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button(pinned ? "取消置顶" : "置顶", systemImage: pinned ? "pin.fill" : "pin") {
@@ -78,11 +81,12 @@ struct ServerDetail: View {
     }
 }
 
-private struct ComparisonList: View {
+private struct MachineSnapshot: View {
     let dashboard: Dashboard
     let server: Server
     let live: HistoryWindow
     let focus: LineDestination?
+    let rises: [Probe: LineSurvey.Line]
     @Binding var period: Period
     let privateAccess: Bool
     let loaded: Bool
@@ -102,92 +106,106 @@ private struct ComparisonList: View {
     @State private var selection: Selection?
     @State private var expanded = Set<Metric>()
     @State private var opening: Metric?
+    @State private var revealLine: Probe?
     @State private var probeOrder: [Probe] = []
     @State private var focused = false
     @State private var missingSample = false
     @State private var arrivalDate: Date?
+    @State private var showingInfo = false
+    @State private var revealed = false
 
     private var window: HistoryWindow { selection?.window ?? live }
     private var cursor: Sample? { selection?.sample }
     private var active: Measurements { cursor?.metrics ?? window.latest }
     private var online: Bool { server.isOnline(at: monitor.lastContact ?? .now) }
-    private var warning: Bool { online && server.metrics.needsAttention }
+    private var attention: String? {
+        guard online else { return nil }
+        var notes = [String]()
+        let readings = server.metrics
+        let high = Metric.resources.filter { $0.needsAttention(readings.value($0)) }
+        if !high.isEmpty {
+            notes.append(high.map { $0.title(in: dashboard) }.joined(separator: "、") + "偏高")
+        }
+        let drops = readings.activeProbes.compactMap { readings.value(.loss($0)) }.filter { $0 > 0 }
+        let full = drops.filter { $0 >= 100 }.count
+        if full > 0 { notes.append("\(full) 条线路全丢包") }
+        if drops.count > full { notes.append("\(drops.count - full) 条线路丢包") }
+        if !rises.isEmpty { notes.append("\(rises.count) 条线路延迟升高") }
+        return notes.isEmpty ? nil : notes.joined(separator: "，")
+    }
+    private var scaleWidth: CGFloat { stacked ? 72 : 54 }
+    private var compactInset: CGFloat { expanded.contains(where: hasTrend) ? scaleWidth : 0 }
     private var ready: Bool { loaded && !window.samples.isEmpty }
+    private var loading: Bool { !loaded && issue == nil }
     private var stacked: Bool { typeSize >= .xxLarge }
     private var wide: Bool { heightClass == .compact && !stacked }
     private var transition: Animation? { reduceMotion ? nil : .snappy(duration: 0.3, extraBounce: 0) }
 
     var body: some View {
-        VStack(spacing: 0) {
-            controls
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(spacing: 0, pinnedViews: .sectionHeaders) {
-                        if issue != nil || monitor.problem != nil || (loaded && !ready) {
-                            notices.padding(.horizontal, 6).padding(.vertical, 10)
-                        }
-                        VStack(spacing: 0) {
-                            row(.cpu, detail: server.cores.map { Format.decimal($0, digits: 0) + " 核" })
-                            Divider()
-                            row(.memory, detail: capacity(.ram_used, .ram_total))
-                            Divider()
-                            row(.disk, detail: capacity(.disk_used, .disk_total))
-                            Divider()
-                            row(.upload)
-                            Divider()
-                            row(.download)
-                        }
-                        .metricGroup()
-                        ForEach(probeOrder, id: \.self) { probe in
-                            Section {
-                                VStack(spacing: 0) {
-                                    if let focus, focus.probe == probe, let interval = focus.interval,
-                                       missingSample || (arrivalDate != nil && arrivalDate == cursor?.date) {
-                                        originalSample(focus, interval: interval)
-                                        Divider()
-                                    }
-                                    row(.ping(probe), title: "延迟")
-                                    Divider()
-                                    row(.loss(probe), title: "丢包率")
-                                }
-                                .metricGroup()
-                            } header: {
-                                sectionTitle(dashboard.name(for: probe))
-                            }
-                            .id(probe)
-                        }
-                        Section {
-                            serverInfo
-                        } header: {
-                            sectionTitle("服务器信息")
-                        }
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: 14) {
+                    if issue != nil || monitor.problem != nil || (loaded && !ready) {
+                        notices.padding(.horizontal, 6)
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 2)
-                    .padding(.bottom, 24)
+                    resources
+                    network
+                    if !probeOrder.isEmpty { lines }
+                    DisclosureGroup(isExpanded: $showingInfo) {
+                        serverInfo
+                    } label: {
+                        Text("服务器信息").font(.headline)
+                            .frame(minHeight: 48)
+                    }
+                    .padding(.vertical, 4)
+                    .metricGroup()
+                    .accessibilityIdentifier("serverInfo")
                 }
-                .onChange(of: expanded) { old, new in
-                    if let opened = new.subtracting(old).first {
-                        withAnimation(transition) { proxy.scrollTo(opened) }
-                    }
-                }
-                .onChange(of: loaded, initial: true) {
-                    guard loaded, !focused, let focus else { return }
-                    focused = true
-                    if let interval = focus.interval {
-                        if let sample = live.lastSample(for: focus.probe, in: interval) {
-                            selection = Selection(window: live, sample: sample)
-                            arrivalDate = sample.date
-                        } else {
-                            missingSample = true
-                        }
-                    }
-                    proxy.scrollTo(focus.probe, anchor: .top)
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+                .padding(.bottom, 28)
+                .frame(maxWidth: 790)
+                .frame(maxWidth: .infinity)
+            }
+            .onChange(of: expanded) { old, new in
+                guard let opened = new.subtracting(old).first else { return }
+                switch opened {
+                case .ping, .loss: break
+                default: withAnimation(transition) { proxy.scrollTo(opened) }
                 }
             }
+            .onChange(of: revealLine) {
+                guard let probe = revealLine else { return }
+                revealLine = nil
+                withAnimation(transition) { proxy.scrollTo(probe, anchor: .top) }
+            }
+            .onChange(of: loaded, initial: true) {
+                guard loaded, !focused, let focus else { return }
+                focused = true
+                if let interval = focus.interval {
+                    if let sample = live.lastSample(for: focus.probe, in: interval) {
+                        selection = Selection(window: live, sample: sample)
+                        arrivalDate = sample.date
+                    } else {
+                        missingSample = true
+                    }
+                }
+                proxy.scrollTo(focus.probe, anchor: .top)
+            }
         }
-        .background(Color.page)
+        .safeAreaBar(edge: typeSize.isAccessibilitySize ? .bottom : .top, spacing: 0) {
+            controls.padding(.horizontal, 22)
+        }
+        .background {
+            LinearGradient(colors: [.pulse.opacity(0.085), .clear],
+                           startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.42))
+                .background(Color.page).ignoresSafeArea()
+        }
         .navigationSubtitle(server.subtitle)
+        .onChange(of: ready, initial: true) {
+            guard ready, !revealed else { return }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.42)) { revealed = true }
+        }
         .onChange(of: window.probes, initial: true) {
             // Use the list order on entry. A new reading must not move a
             // line out from under a gesture on its plot.
@@ -224,98 +242,58 @@ private struct ComparisonList: View {
         .accessibilityIdentifier("originalSample")
     }
 
-    private func sectionTitle(_ name: String) -> some View {
-        Text(name)
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 16)
-            .padding(.top, wide ? 5 : 14)
-            .padding(.bottom, wide ? 4 : 8)
-            .background(Color.page)
-            .accessibilityAddTraits(.isHeader)
-    }
-
-    private var resumeButton: some View {
-        Button {
-            withAnimation(transition) { selection = nil }
-        } label: {
-            HStack(spacing: 6) {
-                if typeSize.isAccessibilitySize {
-                    Text("最新").fixedSize()
-                } else {
-                    Image(systemName: "arrow.uturn.forward.circle.fill")
-                    Text("回到最新")
-                }
-            }
-            .font(.subheadline.weight(.semibold))
-            .frame(minWidth: 44, minHeight: 44)
-            .contentShape(.rect)
-        }
-        .accessibilityLabel("回到最新")
-        .accessibilityIdentifier("resumeLive")
-    }
-
     private var controls: some View {
-        let layout = wide ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+                                                  : AnyLayout(HStackLayout(spacing: 6))
         return layout {
-            HStack(spacing: 4) {
-                PeriodPicker(period: $period, privateAccess: privateAccess)
-                    .frame(width: wide ? 292 : nil)
-                if typeSize.isAccessibilitySize && cursor != nil { resumeButton }
-            }
-            .padding(.horizontal, 20)
-            Group {
-                if let cursor {
-                    HStack(spacing: 8) {
-                        if !typeSize.isAccessibilitySize {
-                            resumeButton
-                            Spacer(minLength: 0)
-                        }
-                        Text(sampleTime(cursor.date))
-                            .fontWeight(.semibold)
-                            .monospacedDigit()
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                            .accessibilityLabel(Text(cursor.date, format: .dateTime.month().day().hour().minute().second()))
-                            .accessibilityIdentifier("cursorTime")
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                } else {
-                    let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
-                                         : AnyLayout(HStackLayout(spacing: 16))
-                    layout {
-                        HStack(spacing: 6) {
-                            Image(systemName: !online ? "minus.circle.fill" : warning ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                                .foregroundStyle(!online ? Color.alertRed : warning ? Color.amber : Color.ocean)
-                                .accessibilityLabel(!online ? "离线" : warning ? "需关注" : "在线")
-                            if !loaded && issue == nil {
-                                ProgressView().controlSize(.small)
-                            } else if let last = window.latestDate {
-                                Text("\(Text(last, style: .relative))前上报")
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
-                                    .minimumScaleFactor(0.8)
-                            } else {
-                                Text("从未上报").foregroundStyle(.secondary)
-                            }
-                        }
-                        .frame(width: stacked || !ready ? nil : 140, alignment: .leading)
-                        .frame(minHeight: 44)
-                        if ready && !typeSize.isAccessibilitySize {
-                            axis
-                                .padding(.horizontal, 4)
-                                .padding(.trailing, stacked ? 0 : 22)
-                                .padding(.bottom, stacked ? 6 : 0)
+            if let cursor {
+                HStack(spacing: 6) {
+                    Button {
+                        select(nil)
+                    } label: {
+                        if typeSize.isAccessibilitySize {
+                            Text("回到最新").font(.footnote.weight(.medium)).fixedSize().frame(minHeight: 44)
+                        } else {
+                            Label("回到最新", systemImage: "arrow.uturn.forward.circle.fill").frame(minHeight: 44)
                         }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityLabel("回到最新")
+                    .accessibilityIdentifier("resumeLive")
+                    Text(sampleTime(cursor.date))
+                        .monospacedDigit().lineLimit(typeSize.isAccessibilitySize && !Calendar.current.isDateInToday(cursor.date) ? 2 : 1)
+                        .minimumScaleFactor(0.8)
+                        .accessibilityLabel(Text(cursor.date, format: .dateTime.month().day().hour().minute().second()))
+                        .accessibilityIdentifier("cursorTime")
                 }
+            } else {
+                let note = attention
+                HStack(spacing: 6) {
+                    Image(systemName: !online ? "minus.circle.fill" : note == nil ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                        .foregroundStyle(!online ? Color.alertRed : note == nil ? Color.ocean : Color.amber)
+                        .accessibilityHidden(true)
+                    Text(note ?? (online ? "在线" : "离线")).fixedSize(horizontal: false, vertical: true)
+                    if loading {
+                        ProgressView().controlSize(.small)
+                    } else if let last = window.latestDate, !online || !typeSize.isAccessibilitySize {
+                        ViewThatFits(in: .horizontal) {
+                            Text("\(Text(last, style: .relative))前上报")
+                                .foregroundStyle(.secondary).fixedSize(horizontal: !stacked, vertical: false)
+                            if online { EmptyView() }
+                        }
+                    } else if window.latestDate == nil {
+                        Text("从未上报").foregroundStyle(.secondary)
+                    }
+                }
+                .frame(minHeight: 44)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("reportStatus")
             }
-            .font(.subheadline)
-            .padding(.horizontal, 32)
+            if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
+            PeriodPicker(period: $period, privateAccess: privateAccess)
+                .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: true)
         }
-        .padding(.top, 5)
+        .font(.subheadline.weight(.medium))
+        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
     }
 
     private var axis: some View {
@@ -354,20 +332,35 @@ private struct ComparisonList: View {
     }
 
     private func sampleTime(_ date: Date) -> String {
+        if Calendar.current.isDateInToday(date) {
+            return date.formatted(date: .omitted, time: .standard)
+        }
         if typeSize.isAccessibilitySize {
-            return date.formatted(.dateTime.month(.twoDigits).day(.twoDigits).hour().minute().second())
+            return date.formatted(.dateTime.month(.twoDigits).day(.twoDigits)) + "\n" +
+                   date.formatted(date: .omitted, time: .standard)
         }
         return date.formatted(.dateTime.month().day().hour().minute().second())
     }
 
     private func capacity(_ used: Measurements.Field, _ total: Measurements.Field) -> String? {
         guard let value = active[used], let capacity = active[total], capacity > 0 else { return nil }
-        return Format.bytes(value * 1048576) + " / " + Format.bytes(capacity * 1048576)
+        return [value, capacity].map {
+            let size = Format.byteParts($0 * 1048576)
+            return size.value + "\u{00a0}" + size.unit
+        }.joined(separator: " / ")
     }
 
     private func inspect(_ fraction: Double) {
         if let sample = window.sample(at: fraction), cursor?.date != sample.date {
-            selection = Selection(window: window, sample: sample)
+            select(sample)
+        }
+    }
+
+    private func select(_ sample: Sample?) {
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            selection = sample.map { Selection(window: window, sample: $0) }
         }
     }
 
@@ -388,125 +381,431 @@ private struct ComparisonList: View {
         }
     }
 
-    private func row(_ item: Metric, title: String? = nil, detail: String? = nil) -> some View {
-        let name = item.title(in: dashboard)
-        let value = active.value(item)
-        let lost = if case .ping(let probe) = item { (active.value(.loss(probe)) ?? 0) >= 100 } else { false }
-        let number = lost ? "全丢包" : cursor != nil && value == nil ? "无记录" : Format.metric(item, value)
-        let trend = window.trends[item]
-        let valid = ready && trend?.points.isEmpty == false
-        let open = valid && expanded.contains(item)
-        let alarm = lost || item.needsAttention(value)
-        let peak = trend?.peak.flatMap { point -> String? in
-            let formatted = Format.metric(item, point.value)
-            return formatted == number ? nil : "峰值 " + formatted
-        }
-        let caption: String? = {
-            if case .loss = item, let high = trend?.peak?.value, high > 0, !open { return peak }
-            return detail
-        }()
-        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
-                             : AnyLayout(HStackLayout(spacing: 16))
-        let loading = !loaded && issue == nil
-        let label = layout {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 4) {
-                    Text(title ?? name).font(.subheadline)
-                    Spacer(minLength: 0)
-                    Text(number)
-                        .font(.system(.body, design: .rounded, weight: .semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(alarm ? Color.amber : Color.primary)
-                        .accessibilityIdentifier("reading-" + name)
-                    if open && stacked { disclosure(open) }
-                }
-                .lineLimit(typeSize.isAccessibilitySize ? nil : (open ? 2 : 1))
-                .minimumScaleFactor(0.78)
-                if let caption {
-                    Text(caption).font(.caption).foregroundStyle(.secondary)
-                        .lineLimit(1).minimumScaleFactor(0.84)
-                }
-            }
-            .frame(width: stacked || (!ready && !loading) ? nil : 140, alignment: .leading)
-            if ready && !(open && stacked) {
-                HStack(spacing: 10) {
-                    if valid, let trend {
-                        GeometryReader { geometry in
-                            MiniTrend(trend: trend, color: item.traceColor(for: trend), timeRange: window.domain,
-                                      scale: 0...window.maximum(for: item), cursor: cursor?.date, grid: true,
-                                      markLatest: window.latest.value(item) != nil)
-                                .contentShape(.rect)
-                                .gesture(ScrubGesture { x in
-                                    inspect((x - 4) / max(geometry.size.width - 8, 1))
-                                })
-                        }
-                        .frame(height: stacked ? 72 : 44)
-                        .padding(.trailing, wide ? 38 : 0)
-                        .opacity(open ? 0 : 1)
-                        .allowsHitTesting(!open)
-                        disclosure(open)
-                    } else {
-                        Spacer()
-                        Text("无采样").foregroundStyle(.secondary).font(.footnote)
-                    }
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-        .contentShape(.rect)
+    // MARK: Processor and storage
 
-        return VStack(spacing: 0) {
-            Group {
-                if valid {
-                    Button { toggle(item) } label: { label }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(name)
-                    .accessibilityValue([number, detail, peak, open ? "已展开" : nil].compactMap { $0 }.joined(separator: "，"))
-                    .accessibilityHint(open ? "收起趋势图" : "展开趋势图，上下轻扫切换采样")
-                    .accessibilityAdjustableAction { direction in
-                        guard let last = window.samples.indices.last else { return }
-                        let index = cursor.flatMap { point in window.samples.firstIndex { $0.date == point.date } } ?? last
-                        switch direction {
-                        case .increment where index == last:
-                            selection = nil
-                        case .increment, .decrement:
-                            let next = direction == .increment ? index + 1 : max(0, index - 1)
-                            selection = Selection(window: window, sample: window.samples[next])
-                        @unknown default: break
+    private var resources: some View {
+        VStack(spacing: 0) {
+            VStack(spacing: 0) {
+                metricButton(.cpu, note: server.cores.map { Format.decimal($0, digits: 0) + " 核" }) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text("CPU").font(.headline)
+                            if !typeSize.isAccessibilitySize, let cores = server.cores {
+                                Text(Format.decimal(cores, digits: 0) + " 核")
+                                    .font(.subheadline).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 4)
+                            number(.cpu, font: .title2)
+                            disclosure(.cpu)
+                        }
+                        if typeSize.isAccessibilitySize, let cores = server.cores {
+                            Text(Format.decimal(cores, digits: 0) + " 核")
+                                .font(.subheadline).foregroundStyle(.secondary)
                         }
                     }
-                } else {
-                    label
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(name)
-                        .accessibilityValue([number, detail].compactMap { $0 }.joined(separator: "，"))
+                }
+                if isOpen(.cpu) {
+                    chart(.cpu)
+                } else if loading || hasTrend(.cpu) {
+                    scrubArea {
+                        trace(.cpu)
+                    }
+                    .frame(height: wide ? 52 : 70)
+                    axis.padding(.trailing, compactInset).padding(.top, 2)
                 }
             }
-            .accessibilityIdentifier("metric-" + name)
-            if open, let trend {
-                HistoryCard(dashboard: dashboard, period: period, metric: item, trend: trend,
-                            window: window, cursor: cursor?.date, opening: opening == item, inspect: inspect) { date in
-                    if let sample = window.samples.first(where: { $0.date == date }) {
-                        selection = Selection(window: window, sample: sample)
+            .padding(.bottom, 10)
+            .id(Metric.cpu)
+            Divider()
+            storage(.memory, used: .ram_used, total: .ram_total)
+            Divider()
+            storage(.disk, used: .disk_used, total: .disk_total)
+        }
+        .padding(.top, 6)
+        .padding(.bottom, 4)
+        .metricGroup()
+    }
+
+    private func storage(_ item: Metric, used: Measurements.Field, total: Measurements.Field) -> some View {
+        let detail = capacity(used, total)
+        let percent = active.value(item)
+        let color = item.needsAttention(percent) ? Color.amber : Color.gauge
+        let remaining: String? = {
+            guard let used = active[used], let total = active[total], total > 0, total >= used else { return nil }
+            return "可用 " + Format.bytes((total - used) * 1048576)
+        }()
+        return VStack(alignment: .leading, spacing: 4) {
+            metricButton(item, note: [detail, remaining].compactMap { $0 }.joined(separator: "，")) {
+                VStack(alignment: .leading, spacing: 9) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(item.title(in: dashboard)).font(.headline)
+                        if !stacked, let detail {
+                            Text(detail).foregroundStyle(.secondary).font(.subheadline)
+                                .lineLimit(1).minimumScaleFactor(0.82)
+                        }
+                        Spacer(minLength: 4)
+                        number(item)
+                        disclosure(item)
+                    }
+                    if stacked, let detail {
+                        Text(detail).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    if let percent {
+                        Meter(percent: percent, color: color)
+                            .transaction { if cursor != nil { $0.disablesAnimations = true } }
+                    } else {
+                        Capsule().fill(.quaternary).frame(height: 6)
                     }
                 }
-                .compositingGroup()
-                .transition(.opacity)
+            }
+            if isOpen(item) {
+                if let remaining { Text(remaining).font(.subheadline).foregroundStyle(.secondary) }
+                chart(item)
             }
         }
         .padding(.vertical, 10)
         .id(item)
     }
 
-    private func disclosure(_ open: Bool) -> some View {
-        Image(systemName: "chevron.down")
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(.secondary)
-            .rotationEffect(.degrees(open ? 180 : 0))
+    // MARK: One time scale for both directions
+
+    private var network: some View {
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+                             : AnyLayout(HStackLayout(alignment: .top, spacing: 16))
+        return VStack(alignment: .leading, spacing: 8) {
+            layout {
+                direction(.download)
+                if !stacked { Divider() }
+                direction(.upload)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            if loading || hasTrend(.upload) || hasTrend(.download) {
+                scrubArea {
+                    VStack(spacing: 0) {
+                        trace(.upload)
+                        Divider()
+                        trace(.download, flipped: true)
+                    }
+                }
+                .frame(height: wide ? 58 : 78)
+            }
+            chart(.download, heading: "下载")
+                .id(Metric.download)
+            chart(.upload, heading: "上传")
+                .id(Metric.upload)
+        }
+        .padding(.vertical, 15)
+        .metricGroup()
+    }
+
+    private func direction(_ item: Metric) -> some View {
+        let down = item == .download
+        return metricButton(item) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 5) {
+                    Image(systemName: down ? "arrow.down.circle.fill" : "arrow.up.circle.fill")
+                        .foregroundStyle(item.tint)
+                    Text(down ? "下载" : "上传").font(.subheadline.weight(.medium))
+                    Spacer(minLength: 2)
+                    disclosure(item)
+                }
+                let rate = Format.speed(active.value(item))
+                let unavailable = cursor != nil && active.value(item) == nil
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(unavailable ? "无记录" : rate.value)
+                        .font(.system(.title2, design: .rounded, weight: .bold)).monospacedDigit()
+                    Text(rate.unit).font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                }
+                .lineLimit(1).minimumScaleFactor(0.78)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    // MARK: Lines
+
+    private var lines: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                Text("线路").font(.headline).foregroundStyle(.primary)
+                Spacer()
+                if !stacked {
+                    Text("延迟").frame(width: 92, alignment: .trailing)
+                    Text("丢包").frame(width: 65, alignment: .trailing)
+                    Spacer().frame(width: 24)
+                }
+            }
+            .font(.footnote.weight(.medium)).foregroundStyle(.secondary)
+            .frame(minHeight: 40)
+            .accessibilityAddTraits(.isHeader)
+            ForEach(probeOrder, id: \.self) { probe in
+                Divider()
+                line(probe).id(probe)
+            }
+        }
+        .padding(.vertical, 6)
+        .metricGroup()
+    }
+
+    private func line(_ probe: Probe) -> some View {
+        let ping = Metric.ping(probe)
+        let loss = Metric.loss(probe)
+        let name = dashboard.name(for: probe)
+        let readings = [ping, loss].filter(hasTrend)
+        let open = readings.contains(where: isOpen)
+        let elevated = cursor == nil && rises[probe] != nil
+        let note = [elevated ? "延迟升高" : nil, "延迟 " + reading(ping), "丢包 " + reading(loss)]
+            .compactMap { $0 }.joined(separator: "，")
+        return VStack(alignment: .leading, spacing: 0) {
+            if let focus, focus.probe == probe, let interval = focus.interval,
+               missingSample || (arrivalDate != nil && arrivalDate == cursor?.date) {
+                originalSample(focus, interval: interval)
+            }
+            let row = lineSummary(probe, name: name, elevated: elevated, open: open,
+                                  expandable: !readings.isEmpty)
+            Group {
+                if readings.isEmpty {
+                    row.accessibilityElement(children: .ignore)
+                } else {
+                    Button {
+                        // The expanded charts change the scrollable height.
+                        // Reveal the row against the resulting content bounds.
+                        withAnimation(transition, completionCriteria: .removed) {
+                            if open { expanded.subtract(readings) }
+                            else { expanded.formUnion(readings) }
+                        } completion: {
+                            if !open && !expanded.isDisjoint(with: readings) { revealLine = probe }
+                        }
+                    } label: { row }
+                    .buttonStyle(.plain)
+                    .accessibilityHint(open ? "收起这条线路" : "同时展开延迟和丢包趋势")
+                }
+            }
+            .accessibilityIdentifier("route-" + probe.rawValue)
+            .accessibilityLabel(name)
+            .accessibilityValue(note + (open ? "，已展开" : ""))
+            if open {
+                if let median = rises[probe]?.median {
+                    Text("近 \(dashboard.window.hours) 小时通常为 " + Format.metric(ping, median))
+                        .font(.footnote).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("latencyBaseline-" + probe.rawValue)
+                }
+                ForEach(readings, id: \.self) { item in
+                    VStack(spacing: 0) {
+                        metricButton(item) {
+                            HStack(spacing: 6) {
+                                Text(item == ping ? "延迟" : "丢包率").font(.subheadline.weight(.medium))
+                                Spacer()
+                                if cursor != nil { number(item, font: .subheadline) }
+                                disclosure(item)
+                            }
+                        }
+                        chart(item)
+                    }
+                    .id(item)
+                }
+            }
+        }
+    }
+
+    private func lineSummary(_ probe: Probe, name: String, elevated: Bool, open: Bool,
+                             expandable: Bool) -> some View {
+        let ping = Metric.ping(probe)
+        let loss = Metric.loss(probe)
+        let delay = active.value(ping)
+        // Hold a shared scale throughout the selected period, including when
+        // the cursor lands on a different report with a different slowest line.
+        let latestPeak = probeOrder.compactMap { window.latest.value(.ping($0)) }.max() ?? 0
+        let maxDelay = TrendScale(metric: ping, peak: max(200, latestPeak, window.maximum(for: ping))).maximum
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                             : AnyLayout(HStackLayout(spacing: 0))
+        return HStack(spacing: 8) {
+            layout {
+                VStack(alignment: .leading, spacing: 7) {
+                    Text(name).font(.subheadline.weight(.medium))
+                        .fixedSize(horizontal: false, vertical: true)
+                    if probeOrder.count > 1 {
+                        if let delay {
+                            Meter(percent: 100 * delay / maxDelay, color: elevated ? .amber : .gauge)
+                                .transaction { if cursor != nil { $0.disablesAnimations = true } }
+                        } else {
+                            Color.clear.frame(height: 6)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                let values = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5))
+                                                         : AnyLayout(HStackLayout(spacing: 0))
+                values {
+                    HStack(spacing: 2) {
+                        if stacked { Text("延迟 ").foregroundStyle(.secondary) }
+                        if elevated { Image(systemName: "arrow.up.right").font(.caption.bold()) }
+                        Text(reading(ping))
+                    }
+                    .foregroundStyle(fullLoss(ping) ? Color.alertRed : elevated ? Color.amber : Color.primary)
+                    .frame(width: stacked ? nil : 92, alignment: .trailing)
+                    HStack(spacing: 2) {
+                        if stacked { Text("丢包 ") }
+                        Text(reading(loss))
+                    }
+                    .padding(.leading, stacked && !typeSize.isAccessibilitySize ? 12 : 0)
+                    .foregroundStyle(fullLoss(loss) ? Color.alertRed : loss.needsAttention(active.value(loss)) ? Color.amber : Color.secondary)
+                    .frame(width: stacked ? nil : 65, alignment: .trailing)
+                }
+                .font(.system(.subheadline, design: .rounded, weight: .semibold))
+                .monospacedDigit().lineLimit(typeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.76)
+            }
+            Image(systemName: "chevron.down")
+                .font(.caption.weight(.semibold)).foregroundStyle(open ? Color.pulse : Color.secondary)
+                .rotationEffect(.degrees(open ? 180 : 0)).opacity(expandable ? 1 : 0)
+                .frame(width: 16)
+        }
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+        .contentShape(.rect)
+    }
+
+    // MARK: Shared inspection and disclosure
+
+    private func hasTrend(_ item: Metric) -> Bool {
+        ready && window.trends[item]?.points.isEmpty == false
+    }
+
+    private func isOpen(_ item: Metric) -> Bool {
+        expanded.contains(item) && hasTrend(item)
+    }
+
+    private func fullLoss(_ item: Metric) -> Bool {
+        if case .ping(let probe) = item { return (active.value(.loss(probe)) ?? 0) >= 100 }
+        if case .loss = item { return (active.value(item) ?? 0) >= 100 }
+        return false
+    }
+
+    private func reading(_ item: Metric) -> String {
+        if case .ping = item, fullLoss(item) { return "全丢包" }
+        let value = active.value(item)
+        if cursor != nil && value == nil { return "无记录" }
+        return Format.metric(item, value)
+    }
+
+    private func number(_ item: Metric, font: Font.TextStyle = .body) -> some View {
+        let high = item.needsAttention(active.value(item))
+        return Text(reading(item))
+            .font(.system(font, design: .rounded, weight: .semibold))
+            .foregroundStyle(fullLoss(item) ? Color.alertRed : high ? Color.amber : Color.primary)
+            .monospacedDigit().lineLimit(1).minimumScaleFactor(0.74)
+    }
+
+    @ViewBuilder private func disclosure(_ item: Metric) -> some View {
+        if loading || hasTrend(item) {
+            Image(systemName: "chevron.down")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(isOpen(item) ? Color.pulse : Color.secondary)
+                .rotationEffect(.degrees(isOpen(item) ? 180 : 0))
+                .opacity(loading ? 0 : 1)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func metricButton<Content: View>(_ item: Metric, note: String? = nil,
+                                             @ViewBuilder content: () -> Content) -> some View {
+        let label = content()
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(.rect)
+        let number = reading(item)
+        let peak = window.trends[item]?.peak.flatMap { point -> String? in
+            let value = Format.metric(item, point.value)
+            return value == number ? nil : "峰值 " + value
+        }
+        let open = isOpen(item)
+        let name = item.title(in: dashboard)
+        let detail = [number, note, peak, open ? "已展开" : nil]
+            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "，")
+        return Group {
+            if hasTrend(item) {
+                Button { toggle(item) } label: { label }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(name)
+                    .accessibilityValue(detail)
+                    .accessibilityHint(open ? "收起趋势图" : "展开趋势图，上下轻扫切换采样")
+                    .accessibilityAdjustableAction { direction in
+                        guard let last = window.samples.indices.last else { return }
+                        let index = cursor.flatMap { point in window.samples.firstIndex { $0.date == point.date } } ?? last
+                        switch direction {
+                        case .increment where index == last:
+                            select(nil)
+                        case .increment, .decrement:
+                            let next = direction == .increment ? index + 1 : max(0, index - 1)
+                            select(window.samples[next])
+                        @unknown default: break
+                        }
+                    }
+            } else {
+                label.accessibilityElement(children: .ignore)
+                    .accessibilityLabel(name)
+                    .accessibilityValue(detail)
+            }
+        }
+        .accessibilityIdentifier("metric-" + name)
+    }
+
+    private func scrubArea<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        let plot = content()
+        return GeometryReader { proxy in
+            plot
+                .overlay(alignment: .trailing) {
+                    // Reveal the existing canvas without rerasterizing its paths.
+                    if !reduceMotion {
+                        Color.surface
+                            .scaleEffect(x: revealed ? 0 : 1, anchor: .trailing)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .contentShape(.rect)
+                .onTapGesture { point in inspect((point.x - 4) / max(1, proxy.size.width - 8)) }
+                .gesture(ScrubGesture { x in inspect((x - 4) / max(1, proxy.size.width - 8)) })
+        }
+        .padding(.trailing, compactInset)
+        .accessibilityHidden(true)
+    }
+
+    @ViewBuilder private func trace(_ item: Metric, flipped: Bool = false) -> some View {
+        if let trend = window.trends[item], !trend.points.isEmpty {
+            MiniTrend(trend: trend, color: item.tint, timeRange: window.domain,
+                      scale: 0...window.maximum(for: item), cursor: cursor?.date,
+                      grid: true, markLatest: window.latest.value(item) != nil, flipped: flipped)
+        } else {
+            Color.clear
+        }
+    }
+
+    @ViewBuilder private func chart(_ item: Metric, heading: String? = nil) -> some View {
+        if isOpen(item), let trend = window.trends[item] {
+            VStack(alignment: .leading, spacing: 0) {
+                if let heading {
+                    HStack {
+                        Text(heading).font(.subheadline.weight(.semibold))
+                        Spacer()
+                        number(item, font: .subheadline)
+                    }
+                    .foregroundStyle(item.tint)
+                    .padding(.top, 8)
+                }
+                HistoryCard(dashboard: dashboard, period: period, metric: item, trend: trend,
+                            window: window, cursor: cursor?.date, opening: opening == item, scaleWidth: scaleWidth, inspect: inspect) { date in
+                    if let sample = window.samples.first(where: { $0.date == date }) {
+                        select(sample)
+                    }
+                }
+            }
+            .compositingGroup()
+            .transition(.opacity)
+        }
     }
 
     private var serverInfo: some View {
         VStack(alignment: .leading, spacing: 14) {
+            LabeledContent("名称", value: server.name)
             if !server.subtitle.isEmpty { LabeledContent("位置", value: server.subtitle) }
             if let os = server.os { LabeledContent("系统", value: os) }
             if let arch = server.arch { LabeledContent("架构", value: arch) }
@@ -532,8 +831,7 @@ private struct ComparisonList: View {
                 LabeledContent("上次上报", value: last.formatted(date: .numeric, time: .standard))
             }
         }
-        .padding(.vertical, 16)
-        .metricGroup()
+        .padding(.vertical, 14)
     }
 }
 

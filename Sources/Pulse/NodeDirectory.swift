@@ -10,9 +10,9 @@ struct NodeDirectory: View {
     let cluster: Cluster
     let dashboard: Dashboard
     let survey: LineSurvey
-    @Binding var filter: NodeFilter
-    @Binding var search: String
-    @Binding var path: [String]
+    @State var filter: NodeFilter
+    @State private var search = ""
+    @Binding var path: NavigationPath
     @Environment(Monitor.self) private var monitor
     @Environment(\.dynamicTypeSize) private var type
     @AppStorage("fullReadings") private var fullReadings = false
@@ -32,8 +32,7 @@ struct NodeDirectory: View {
         }
         let matches = candidates.filter { server in
             guard !query.isEmpty else { return true }
-            return [server.name, server.region, server.group, server.location].compactMap { $0 }
-                .contains { $0.localizedStandardContains(query) }
+            return server.matches(query)
         }
         func rank(_ server: Server) -> Int {
             if sortMetric != nil { return ranks[server.id] ?? .max }
@@ -64,16 +63,11 @@ struct NodeDirectory: View {
                     }
                 }
                 ForEach(results) { server in
-                    let pinned = monitor.pins.contains(server.id)
-                    let online = server.isOnline(at: cluster.date)
-                    serverLink(server, online: online, pinned: pinned, rise: rises[server.id])
-                        .navigationLinkIndicatorVisibility(.hidden)
+                    ServerLink(server: server, online: server.isOnline(at: cluster.date), dashboard: dashboard,
+                               style: compact ? .compact : .complete, rise: rises[server.id], path: $path)
                         .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
                         .listRowInsets(.horizontal, 16)
                         .listRowInsets(.vertical, 0)
-                        .accessibilityIdentifier("server-" + server.id)
-                        .swipeActions(edge: .leading) { pinButton(server, pinned: pinned) }
-                        .accessibilityAction(named: pinned ? "取消置顶" : "置顶") { monitor.togglePin(server.id) }
                 }
             }
             .listStyle(.plain)
@@ -82,9 +76,9 @@ struct NodeDirectory: View {
                 captureOrder()
             }
         }
-        .navigationTitle("节点")
+        .navigationTitle("服务器对比")
         .navigationSubtitle("\(results.count) 台")
-        .toolbarTitleDisplayMode(.inlineLarge)
+        .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $search, prompt: "搜索名称、地区或分组")
         .searchToolbarBehavior(.minimize)
         .toolbar {
@@ -93,7 +87,7 @@ struct NodeDirectory: View {
             if type < .xxLarge {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
-                        Picker("节点布局", selection: $fullReadings) {
+                        Picker("显示方式", selection: $fullReadings) {
                             Label("紧凑对比", systemImage: "tablecells").tag(false)
                             Label("完整读数", systemImage: "list.bullet.rectangle").tag(true)
                         }
@@ -106,6 +100,7 @@ struct NodeDirectory: View {
             }
         }
         .onChange(of: cluster.members.map(\.id), initial: true) { captureOrder() }
+        .onChange(of: cluster.group) { filter = .all; search = ""; select(nil) }
         .onChange(of: filter) { select(nil) }
         .onChange(of: fullReadings) { select(nil) }
         .sensoryFeedback(.selection, trigger: sortMetric)
@@ -156,29 +151,6 @@ struct NodeDirectory: View {
         }
     }
 
-    @ViewBuilder
-    private func serverLink(_ server: Server, online: Bool, pinned: Bool, rise: LineSurvey.Line?) -> some View {
-        let link = NavigationLink(value: server.id) {
-            ServerRow(server: server, online: online, pinned: pinned, dashboard: dashboard, compact: compact, rise: rise)
-        }
-        if online && server.hasLatencyHistory {
-            link.contextMenu {
-                Button("查看详情", systemImage: "chart.xyaxis.line") { path.append(server.id) }
-                pinButton(server, pinned: pinned)
-            } preview: {
-                LatencyPreview(server: server, dashboard: dashboard)
-            }
-        } else {
-            link.contextMenu { pinButton(server, pinned: pinned) }
-        }
-    }
-
-    private func pinButton(_ server: Server, pinned: Bool) -> some View {
-        Button(pinned ? "取消置顶" : "置顶", systemImage: pinned ? "pin.slash" : "pin.fill") {
-            monitor.togglePin(server.id)
-        }
-        .tint(.pulse)
-    }
 }
 
 private struct MatrixHeading: View {
