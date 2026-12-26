@@ -1,10 +1,12 @@
 #if DEBUG && targetEnvironment(simulator)
 import Foundation
 import PulseCore
+import Synchronization
 
 // The isolated simulator has no network. Exercise URLSession and the real decoders
 // with synthetic responses, including a panel that requires a read-only password.
 final class PreviewProtocol: URLProtocol {
+    private static let revocationReads = Mutex(0)
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     private var delayed: DispatchWorkItem?
@@ -29,16 +31,28 @@ final class PreviewProtocol: URLProtocol {
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         let hours = Int(query.first { $0.name == "hours" }?.value ?? "") ?? 1
         let code: Int
+        var headers = ["Content-Type": "application/json"]
         var json: Any = [:] as [String: Any]
         switch host {
-        case "private.test" where !privileged, _ where hours > 24 && !privileged: code = 401
+        case "revoke.test" where url.path.hasSuffix("/api/servers") && Self.revocationReads.withLock({ $0 += 1; return $0 == 2 }):
+            // The second request is refused. A third request would restore the dashboard.
+            code = 401
+        case "gate.test" where request.value(forHTTPHeaderField: "User-Agent") != "Pulse-Test/1.0":
+            code = 403
+            headers["cf-mitigated"] = "challenge"
+        case "turnstile.test" where !privileged:
+            code = 403
+            json = ["error": "Turnstile verification failed", "code": 403]
+        case "private.test" where !privileged, "gate.test" where !privileged,
+             _ where hours > 24 && !privileged: code = 401
         case "empty.test":
             code = 200
             json = ["servers": []]
         case "denied.test": code = 403
         case "offline.test": code = 503
-        case "pulse.test", "private.test", "quiet.test", "slow.test", "live.test", "healthy.test",
-             "fleet.test", "forty.test", "outage.test", "sparse.test", "one.test", "change.test":
+        case "pulse.test", "private.test", "gate.test", "turnstile.test", "revoke.test",
+             "quiet.test", "slow.test", "live.test", "healthy.test", "fleet.test", "forty.test",
+             "outage.test", "sparse.test", "one.test", "change.test":
             code = 200
             let dashboard = Self.dashboard(now, host: host)
             if url.path.hasSuffix("/api/servers") {
@@ -58,7 +72,7 @@ final class PreviewProtocol: URLProtocol {
         default: code = 404
         }
         let response = HTTPURLResponse(url: url, statusCode: code, httpVersion: "HTTP/1.1",
-                                       headerFields: ["Content-Type": "application/json"])!
+                                       headerFields: headers)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: try! JSONSerialization.data(withJSONObject: json))
         client?.urlProtocolDidFinishLoading(self)

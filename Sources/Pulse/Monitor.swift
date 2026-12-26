@@ -95,7 +95,7 @@ final class Monitor {
         } catch {
             guard self.panel == panel, !Task.isCancelled, !(error is CancellationError) else { return }
             problem = error as? PanelError ?? .network
-            if problem == .access || problem == .forbidden {
+            if problem?.deniesAccess == true {
                 dashboard = nil
                 group = nil
                 traffic = Traffic()
@@ -110,7 +110,7 @@ final class Monitor {
         while !Task.isCancelled, self.panel == panel {
             #if DEBUG && targetEnvironment(simulator)
             let interval = switch panel.url.host() {
-            case "change.test": 2
+            case "change.test", "revoke.test": 2
             case "live.test": 3
             default: 15
             }

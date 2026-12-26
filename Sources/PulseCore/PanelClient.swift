@@ -18,7 +18,6 @@ package struct PanelClient: Sendable {
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.timeoutIntervalForResource = 30
-        configuration.httpAdditionalHeaders = ["User-Agent": "Pulse/4.1"]
         session = URLSession(configuration: configuration, delegate: NoRedirect(), delegateQueue: nil)
     }
 
@@ -36,6 +35,8 @@ package struct PanelClient: Sendable {
         return rows.filter { seen.insert($0.date).inserted }.sorted { $0.date < $1.date }
     }
 
+    private struct Rejection: Decodable { let error: String }
+
     private func fetch<T: Decodable>(_ request: URLRequest) async throws -> T {
         let (data, response): (Data, URLResponse)
         do {
@@ -51,13 +52,19 @@ package struct PanelClient: Sendable {
         }
         try Task.checkCancellation()
         guard let http = response as? HTTPURLResponse else { throw PanelError.invalidData }
+        if http.value(forHTTPHeaderField: "cf-mitigated")?.lowercased() == "challenge" {
+            throw PanelError.challenge
+        }
         switch http.statusCode {
         case 200:
             do { return try JSONDecoder().decode(T.self, from: data) }
             catch { throw PanelError.invalidData }
         case 300..<400: throw PanelError.redirect
         case 401: throw PanelError.access
-        case 403: throw PanelError.forbidden
+        case 403:
+            let rejection = try? JSONDecoder().decode(Rejection.self, from: data)
+            if rejection?.error == "Turnstile verification failed" { throw PanelError.turnstile }
+            throw PanelError.forbidden
         case 404: throw PanelError.missing
         case 409: throw PanelError.historyUnavailable
         default: throw PanelError.status(http.statusCode)

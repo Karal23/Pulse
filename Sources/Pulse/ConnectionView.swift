@@ -6,11 +6,15 @@ struct ConnectionView: View {
     @Environment(Monitor.self) private var monitor
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.verticalSizeClass) private var sizeClass
     @Environment(\.dynamicTypeSize) private var type
+    @ScaledMetric private var editorHeight: CGFloat = 238
     @AppStorage("appearance") private var appearance = AppAppearance.system
     @State private var address: String
     @State private var secret: String
+    @State private var userAgent: String
+    @State private var editingAgent = false
     @State private var submitting = false
     @State private var errorText: String?
     @State private var confirmRemoval = false
@@ -23,6 +27,7 @@ struct ConnectionView: View {
         original = panel
         _address = State(initialValue: panel?.url.absoluteString ?? "")
         _secret = State(initialValue: panel?.password ?? "")
+        _userAgent = State(initialValue: panel?.userAgent ?? "")
     }
 
     var body: some View {
@@ -32,13 +37,22 @@ struct ConnectionView: View {
         .task(id: submitting) {
             if submitting { await connect() }
         }
+        .sheet(isPresented: $editingAgent) {
+            UserAgentEditor(value: $userAgent)
+                .preferredColorScheme(scheme)
+                .presentationDetents(type.isAccessibilitySize || sizeClass == .compact ? [.large] : [.height(max(238, editorHeight))])
+        }
         .sensoryFeedback(.error, trigger: errorText) { _, new in new != nil }
         .onChange(of: address) { previous, _ in
             // Editing the destination must never carry a saved secret to another panel.
-            if previous == original?.url.absoluteString { secret = "" }
+            if previous == original?.url.absoluteString {
+                secret = ""
+                userAgent = ""
+            }
             errorText = nil
         }
         .onChange(of: secret) { _, _ in errorText = nil }
+        .onChange(of: userAgent) { _, _ in errorText = nil }
     }
 
     private var welcome: some View {
@@ -50,7 +64,7 @@ struct ConnectionView: View {
                 VStack(spacing: 0) {
                     Spacer(minLength: tight ? 6 : 18)
                     if sizeClass != .compact {
-                        SignalArt(revealed: reduceMotion || appeared, paused: focused != nil)
+                        SignalArt(revealed: reduceMotion || appeared, paused: focused != nil || editingAgent)
                             .frame(maxWidth: 540)
                             .frame(height: 142)
                             .padding(.bottom, tight ? 8 : 16)
@@ -66,7 +80,7 @@ struct ConnectionView: View {
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                         .padding(.top, 7)
-                    VStack(spacing: 14) {
+                    VStack(spacing: 9) {
                         VStack(spacing: 0) {
                             addressField.padding(.vertical, 6)
                             Divider().padding(.leading, type.isAccessibilitySize ? 0 : 38)
@@ -80,11 +94,20 @@ struct ConnectionView: View {
                                 .allowsHitTesting(false)
                         }
                         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: focused)
-                        Text("公开面板只需填写域名。私有面板请使用面板提供的只读 App 口令。")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 12)
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 8) {
+                                accessHint.fixedSize()
+                                Spacer(minLength: 0)
+                                agentButton.fixedSize()
+                            }
+                            VStack(alignment: .leading, spacing: 0) {
+                                accessHint
+                                agentButton
+                            }
+                        }
+                        .font(.footnote)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 12)
                         if let errorText { errorMessage(errorText) }
                         Button(action: submit) {
                             HStack(spacing: 10) {
@@ -158,8 +181,43 @@ struct ConnectionView: View {
         .accessibilityIdentifier("appearance")
     }
 
+    private var accessHint: some View {
+        Text("私有面板请填只读 App 口令").foregroundStyle(.secondary)
+    }
+
+    private var agentButton: some View {
+        Button {
+            focused = nil
+            editingAgent = true
+        } label: {
+            if original == nil {
+                Label("User-Agent", systemImage: userAgent.isEmpty ? "slider.horizontal.3" : "checkmark.circle.fill")
+                    .fontWeight(.medium)
+                    .foregroundStyle(Color.pulse)
+                    .frame(minHeight: 44)
+                    .contentShape(.rect)
+            } else {
+                HStack(spacing: 14) {
+                    if !type.isAccessibilitySize {
+                        Image(systemName: "tag").frame(width: 24).foregroundStyle(.secondary)
+                    }
+                    LabeledContent("User-Agent", value: userAgent.isEmpty ? "默认" : "自定义")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(.tertiary)
+                }
+                .frame(minHeight: 44)
+                .contentShape(.rect)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("User-Agent")
+        .accessibilityValue(userAgent.isEmpty ? "默认" : "自定义")
+        .accessibilityIdentifier("agentOptions")
+        .disabled(submitting)
+    }
+
     private var edited: Bool {
-        address != original?.url.absoluteString || secret != original?.password
+        address != original?.url.absoluteString || secret != original?.password || userAgent != (original?.userAgent ?? "")
     }
 
     private var editor: some View {
@@ -175,10 +233,11 @@ struct ConnectionView: View {
                 Section {
                     addressField
                     secretField
+                    agentButton
                 } header: {
                     Text("面板")
                 } footer: {
-                    Text("公开面板可留空口令。仅使用只读 App 口令，地址和口令保存在本机钥匙串。")
+                    Text("只读 App 口令和自定义 UA 保存在本机钥匙串。")
                 }
                 if let errorText {
                     Section { errorMessage(errorText) }
@@ -194,7 +253,7 @@ struct ConnectionView: View {
                                 } catch { errorText = PanelError.message(for: error) }
                             }
                         } message: {
-                            Text("将删除本机保存的地址、口令和置顶记录。面板上的数据会保留。")
+                            Text("将删除本机保存的连接信息和置顶记录。面板上的数据会保留。")
                         }
                 }
             }
@@ -276,12 +335,87 @@ struct ConnectionView: View {
 
     private func connect() async {
         do {
-            try await monitor.connect(Panel(address: address, password: secret))
+            try await monitor.connect(Panel(address: address, password: secret, userAgent: userAgent))
             if original != nil { dismiss() }
         } catch {
             submitting = false
             guard !Task.isCancelled else { return }
             errorText = PanelError.message(for: error)
+        }
+    }
+}
+
+private struct UserAgentEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    @Binding var value: String
+    @State private var draft: String
+    @State private var issue: String?
+    @FocusState private var focused: Bool
+
+    init(value: Binding<String>) {
+        _value = value
+        _draft = State(initialValue: value.wrappedValue)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    HStack {
+                        TextField(Panel.defaultUserAgent, text: $draft)
+                            .focused($focused)
+                            .keyboardType(.asciiCapable)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .privacySensitive()
+                            .submitLabel(.done)
+                            .onSubmit(apply)
+                            .accessibilityLabel("自定义 User-Agent")
+                            .accessibilityIdentifier("userAgent")
+                        if !draft.isEmpty {
+                            Button { draft = "" } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(.rect)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("恢复默认")
+                            .accessibilityIdentifier("resetAgent")
+                        }
+                    }
+                    .frame(minHeight: 44)
+                } footer: {
+                    if let issue {
+                        Text(issue).foregroundStyle(Color.alertRed).accessibilityIdentifier("agentIssue")
+                    } else {
+                        Text("仅在站点要求时填写「安全设置」中的自定义 UA。留空使用默认值。")
+                    }
+                }
+            }
+            .navigationTitle("User-Agent")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消", systemImage: "xmark", role: .cancel) { dismiss() }
+                        .accessibilityIdentifier("cancelAgent")
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成", systemImage: "checkmark", role: .confirm, action: apply)
+                        .accessibilityIdentifier("applyAgent")
+                }
+            }
+            .onAppear { focused = true }
+            .onChange(of: draft) { _, _ in issue = nil }
+        }
+    }
+
+    private func apply() {
+        do {
+            value = try Panel.customUserAgent(draft) ?? ""
+            dismiss()
+        } catch {
+            issue = PanelError.message(for: error)
         }
     }
 }

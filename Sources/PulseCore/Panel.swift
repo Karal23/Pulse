@@ -6,8 +6,11 @@ import FoundationNetworking
 package struct Panel: Codable, Equatable, Sendable {
     package let url: URL
     package let password: String
+    // Missing on profiles saved before 4.2. Keep the default out of the Keychain.
+    package let userAgent: String?
+    package static let defaultUserAgent = "Pulse/4.2"
 
-    package init(address: String, password: String = "") throws {
+    package init(address: String, password: String = "", userAgent: String = "") throws {
         let input = address.trimmingCharacters(in: .whitespacesAndNewlines)
         let text = input.contains("://") ? input : "https://" + input
         guard var parts = URLComponents(string: text),
@@ -32,6 +35,17 @@ package struct Panel: Codable, Equatable, Sendable {
         }
         self.url = url
         self.password = secret
+        self.userAgent = try Self.customUserAgent(userAgent)
+    }
+
+    package static func customUserAgent(_ value: String) throws -> String? {
+        let agent = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Match CF-Server-Monitor's validateUserAgent, including spaces within a value.
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 _.-/,:;()+=@#*?~")
+        guard agent.utf8.count <= 100, agent.unicodeScalars.allSatisfy(allowed.contains) else {
+            throw PanelError.invalidUserAgent
+        }
+        return agent.isEmpty ? nil : agent
     }
 
     package var title: String {
@@ -49,6 +63,7 @@ package struct Panel: Codable, Equatable, Sendable {
         }
         var request = URLRequest(url: parts.url!, timeoutInterval: 15)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(userAgent ?? Self.defaultUserAgent, forHTTPHeaderField: "User-Agent")
         if !password.isEmpty {
             request.setValue(password, forHTTPHeaderField: "X-App-Password")
         }
@@ -57,17 +72,29 @@ package struct Panel: Codable, Equatable, Sendable {
 }
 
 package enum PanelError: LocalizedError, Equatable {
-    case address, https, invalidPassword, access, forbidden, redirect, missing, invalidData, historyUnavailable
+    case address, https, invalidPassword, invalidUserAgent
+    case access, forbidden, turnstile, challenge
+    case redirect, missing, invalidData, historyUnavailable
     case network, timedOut, tls, storage
     case status(Int)
+
+    package var deniesAccess: Bool {
+        switch self {
+        case .access, .forbidden, .turnstile, .challenge: true
+        default: false
+        }
+    }
 
     package var errorDescription: String? {
         switch self {
         case .address: "请填写面板首页地址，去掉账号和查询参数。"
         case .https: "请使用以 https:// 开头的安全地址。"
         case .invalidPassword: "App 口令中不能包含换行或控制字符。"
-        case .access: "需要有效的 App 口令，请检查面板设置。"
-        case .forbidden: "面板拒绝了访问。请检查 App 口令或站点的访问限制。"
+        case .invalidUserAgent: "请检查字符是否符合面板的 UA 规则，最多 100 个字符。"
+        case .access: "请核对面板「安全设置」中的 App 口令。"
+        case .turnstile: "面板已开启人机验证，请核对 App 口令。"
+        case .challenge: "Cloudflare 要求浏览器验证。若站点有指定的 User-Agent，请核对后重试。"
+        case .forbidden: "站点拒绝了访问。请核对 App 口令和站点的访问规则。"
         case .redirect: "面板返回了重定向，请改用最终的 HTTPS 地址。"
         case .missing: "找不到接口，请检查面板地址。"
         case .invalidData: "没有收到有效的监控数据，请确认这是 CF-Server-Monitor 面板。"

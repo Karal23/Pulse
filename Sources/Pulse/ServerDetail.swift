@@ -12,7 +12,7 @@ struct ServerDetail: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var period = Period.hour
     @State private var history: LoadedHistory?
-    @State private var historyError: String?
+    @State private var historyError: PanelError?
     @State private var requestID = UUID()
 
     private struct LoadedHistory {
@@ -42,7 +42,7 @@ struct ServerDetail: View {
             MachineSnapshot(dashboard: dashboard, server: server, live: window, focus: focus, rises: rises,
                            period: displayed, requestedPeriod: $period,
                            privateAccess: !panel.password.isEmpty, loaded: history != nil,
-                           issue: historyError, retry: { requestID = UUID() })
+                           issue: historyError?.localizedDescription, retry: { requestID = UUID() })
                 .refreshable {
                     requestID = UUID()
                     await monitor.refresh()
@@ -66,6 +66,7 @@ struct ServerDetail: View {
                     guard phase == .active else { return }
                     while !Task.isCancelled {
                         await loadHistory()
+                        if historyError?.deniesAccess == true { return }
                         do { try await Task.sleep(for: .seconds(60)) } catch { return }
                     }
                 }
@@ -84,10 +85,11 @@ struct ServerDetail: View {
             history = LoadedHistory(period: requested, samples: data, fetched: .now)
         } catch {
             guard !Task.isCancelled, requested == period else { return }
-            if history?.period != requested || error as? PanelError == .access || error as? PanelError == .forbidden {
+            let failure = error as? PanelError ?? .network
+            if history?.period != requested || failure.deniesAccess {
                 history = nil
             }
-            historyError = PanelError.message(for: error)
+            historyError = failure
         }
     }
 }

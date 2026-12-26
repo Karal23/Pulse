@@ -166,12 +166,21 @@ struct Overview: View {
                     }
                 } else if let problem = monitor.problem {
                     ContentUnavailableView {
-                        Label("无法读取面板", systemImage: "wifi.exclamationmark")
+                        if problem.deniesAccess {
+                            Label("面板访问受限", systemImage: "lock.shield")
+                        } else {
+                            Label("无法读取面板", systemImage: "wifi.exclamationmark")
+                        }
                     } description: {
                         Text(problem.localizedDescription)
                     } actions: {
-                        Button("面板设置") { editing = true }.buttonStyle(.borderedProminent)
-                        Button("重试") { Task { await monitor.refresh() } }.disabled(monitor.refreshing)
+                        Button("面板设置") { editing = true }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.large)
+                        Button("重试") { Task { await monitor.refresh() } }
+                            .buttonStyle(.bordered)
+                            .controlSize(.large)
+                            .disabled(monitor.refreshing)
                     }
                 } else {
                     ProgressView("正在读取面板…").frame(maxWidth: .infinity, maxHeight: .infinity)

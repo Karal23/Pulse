@@ -21,10 +21,12 @@ private struct PulseRoot: View {
     var body: some View {
         ZStack {
             if let panel = monitor.panel {
+                // A rejected request needs a settings change or an explicit retry.
+                let automaticRefresh = phase == .active && monitor.problem?.deniesAccess != true ? panel : nil
                 Overview(panel: panel)
                     .id(monitor.sessionID)
-                    .task(id: phase == .active ? panel : nil) {
-                        if phase == .active { await monitor.watch(panel) }
+                    .task(id: automaticRefresh) {
+                        if let automaticRefresh { await monitor.watch(automaticRefresh) }
                     }
                     #if !targetEnvironment(simulator) || !DEBUG
                     .task(id: phase == .active ? monitor.feed : nil) {
