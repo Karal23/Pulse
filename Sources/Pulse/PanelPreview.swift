@@ -61,6 +61,7 @@ enum PanelPreview {
                                 "billing_cycle": 30, "auto_renewal": false, "cpu_physical_cores": i + 1,
                                 "expired_at": Date.now.addingTimeInterval(Double(days * 86400)).ISO8601Format()] as Row) { _, new in new }
                     if lite {
+                        if i == 0 { node["traffic_limit"] = 400 * unit }
                         node["weight"] = 100 - i
                         node["bandwidth"] = "1 Gbps"
                         node["group"] = ["亚太","亚太","亚太","欧洲","北美","欧洲","欧洲"][i]
@@ -194,7 +195,12 @@ enum PanelPreview {
                     case "public:getNodesInformation": result = visible
                     case "common:getNodes":
                         var nodesByID: Row = [:]
-                        for node in visible { if let id = node["uuid"] as? String { nodesByID[id] = node } }
+                        for var node in visible {
+                            if node["uuid"] as? String == "node-0", let quota = node["traffic_limit"] as? Int {
+                                node["traffic_limit"] = quota + 100 * 1_073_741_824
+                            }
+                            if let id = node["uuid"] as? String { nodesByID[id] = node }
+                        }
                         result = nodesByID
                     case "common:getMe": result = ["logged_in": signed]
                     case "common:getNodesLatestStatus":
@@ -230,6 +236,14 @@ enum PanelPreview {
                 return (200, replies, nil)
             }
             guard signed else { return denied }
+            if lite && method == "GET" && path.hasPrefix("/api/admin/client/") {
+                guard var node = nodes.first(where: { $0["uuid"] as? String == url.lastPathComponent }) else {
+                    return (404, [:], nil)
+                }
+                node["traffic_limit"] = node["traffic_limit"] ?? 0
+                node["traffic_limit_type"] = node["traffic_limit_type"] ?? "sum"
+                return (200, node, nil)
+            }
             if path.hasSuffix("/settings") {
                 if let value = body["site_name"] as? String ?? body["sitename"] as? String { name = value }
                 if let value = body["public_page"] as? String { isPublic = value == "on" }

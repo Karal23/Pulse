@@ -90,6 +90,18 @@ package struct KomariStatus: Decodable, Sendable {
     }
 }
 
+struct LiteConfiguration: Decodable {
+    let server: Server
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: Key.self)
+        guard fields.number("traffic_limit") != nil, fields.contains(Key("traffic_limit_type")) else {
+            throw AdminError.incomplete
+        }
+        server = try KomariNode(from: decoder, backend: .lite, configured: true).server
+    }
+}
+
 private struct KomariNode: Decodable {
     let server: Server
     let weight: Int
@@ -98,13 +110,13 @@ private struct KomariNode: Decodable {
         try self.init(from: decoder, backend: .komari)
     }
 
-    init(from decoder: Decoder, backend: PanelKind) throws {
+    init(from decoder: Decoder, backend: PanelKind, configured: Bool = false) throws {
         let f = try decoder.container(keyedBy: Key.self)
         guard let uuid = f.string("uuid") else { throw PanelError.invalidData }
         weight = (try? f.decode(Int.self, forKey: Key("weight"))) ?? 0
         let days = try f.decodeIfPresent(Int.self, forKey: Key("billing_cycle"))
         let cycle = days.flatMap { $0 > 0 ? "\($0) 天" : ($0 == -1 ? "once" : nil) }
-        let lite = backend == .lite ? LiteInfo(f) : nil
+        let lite = backend == .lite ? LiteInfo(f, configured: configured) : nil
         let effective = lite == nil ? nil : f.number("effective_traffic_limit").flatMap { $0 > 0 ? $0 : nil }
         let rule = lite == nil ? nil : f.string("effective_traffic_type")
         let region = lite == nil ? f.string("region") : LiteInfo.region(f.string("region_override") ?? f.string("region"))

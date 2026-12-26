@@ -368,7 +368,14 @@ class NativeCoreTest {
                 )
             assertTrue(liteLogin.flag("manager"))
             assertEquals(7, liteLogin.rows("servers").size)
-            checkPanelTasks("session" to liteLogin.str("session"), "111111")
+            val liteSession = "session" to liteLogin.str("session")
+            val liteRow = request("manage", liteSession).rows("managed").first()
+            val targetLite = "id" to liteRow.str("id")
+            val configured = request("nodeConfiguration", liteSession, targetLite).getJSONObject("configured")
+            assertEquals("400", configured.str("limit"))
+            request("saveNode", liteSession, targetLite, "group" to "示例", "code" to "111111")
+            assertEquals("示例", request("manage", liteSession).rows("managed").first().str("group"))
+            checkPanelTasks(liteSession, "111111")
             val lockedHub =
                 connect(
                     "hub-lock.test",

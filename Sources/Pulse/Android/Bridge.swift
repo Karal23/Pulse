@@ -150,7 +150,7 @@ typealias Object = [String: Any]
         case "group":
             monitor.selectGroup(args["group"])
         case "manage", "saveNode", "addNode", "deleteNode", "order", "site", "saveSite", "usage",
-             "assignments", "saveAssignments":
+             "assignments", "saveAssignments", "nodeConfiguration":
             guard args["session"] == monitor.sessionID.uuidString, !monitor.combined,
                   let panel = monitor.panel else { throw AdminError.expired }
             do {

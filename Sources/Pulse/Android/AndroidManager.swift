@@ -8,6 +8,7 @@ import PulseCore
     private var cf = [AdminServer]()
     private var nodes = [Server]()
     private var cfSite: SiteSettings?
+    private var editing: Server?
     private var nodeSite: PanelSite?
     private var assignments: (id: String, tasks: [ProbeAssignment])?
     private var lastUsage: (data: CloudUsage, date: Date)?
@@ -15,6 +16,7 @@ import PulseCore
     func reset() {
         cf.removeAll()
         nodes.removeAll()
+        editing = nil
         cfSite = nil
         nodeSite = nil
         assignments = nil
@@ -38,6 +40,7 @@ import PulseCore
             if affectsReadings { await monitor.refresh() }
             cf.removeAll()
             nodes.removeAll()
+            editing = nil
             assignments = nil
         }
         return result
@@ -144,6 +147,18 @@ import PulseCore
         return parsed
     }
 
+    private static func fields(_ row: Server) -> Object {
+        let value = NodeSettings(row)
+        let date = value.expiry.map {
+            let parts = ServicePlan.calendar.dateComponents([.year, .month, .day], from: $0)
+            return String(format: "%04d-%02d-%02d", parts.year!, parts.month!, parts.day!)
+        }
+        return ["id": row.id, "name": value.name, "group": value.group, "region": row.region ?? "",
+                "online": row.isOnline(at: .now), "editable": true, "hidden": value.hidden,
+                "note": value.note, "price": value.price, "currency": value.currency, "renews": value.renews,
+                "expiry": date ?? "", "limit": value.limit, "method": value.method.rawValue, "resetDay": value.resetDay]
+    }
+
     private func manageNodes(_ operation: String, _ args: [String: String], _ client: NodeManager,
                              _ monitor: Monitor) async throws -> Object {
         let code = args["code"] ?? ""
@@ -180,8 +195,18 @@ import PulseCore
                   let ids = try? JSONDecoder().decode([Int].self, from: Data(encoded.utf8)),
                   Set(ids).count == ids.count else { throw AdminError.conflict }
             try await client.assign(Set(ids), to: row, previous: draft.tasks, code: code)
+        case "nodeConfiguration":
+            guard let node = nodes.first(where: { $0.id == args["id"] }) else { throw AdminError.conflict }
+            let row = try await client.configuration(for: node)
+            editing = row
+            return ["configured": Self.fields(row)]
         case "saveNode":
-            guard let row = nodes.first(where: { $0.id == args["id"] }) else { throw AdminError.conflict }
+            guard let node = nodes.first(where: { $0.id == args["id"] }) else { throw AdminError.conflict }
+            let row: Server
+            if node.backend == .lite {
+                guard let editing, editing.id == node.id else { throw AdminError.conflict }
+                row = editing
+            } else { row = node }
             var value = NodeSettings(row)
             value.name = args["name"] ?? value.name
             value.group = args["group"] ?? value.group
@@ -198,17 +223,8 @@ import PulseCore
         case "manage":
             if args["force"] == "true" { await monitor.refresh() }
             nodes = monitor.dashboard?.servers ?? []
-            return ["managed": nodes.map { row -> Object in
-                let value = NodeSettings(row)
-                let date = value.expiry.map {
-                    let parts = ServicePlan.calendar.dateComponents([.year, .month, .day], from: $0)
-                    return String(format: "%04d-%02d-%02d", parts.year!, parts.month!, parts.day!)
-                }
-                return ["id": row.id, "name": value.name, "group": value.group, "region": row.region ?? "",
-                        "online": row.isOnline(at: .now), "editable": true, "hidden": value.hidden,
-                        "note": value.note, "price": value.price, "currency": value.currency, "renews": value.renews,
-                        "expiry": date ?? "", "limit": value.limit, "method": value.method.rawValue, "resetDay": value.resetDay]
-            }]
+            editing = nil
+            return ["managed": nodes.map(Self.fields)]
         default: throw AdminError.rejected
         }
         return [:]

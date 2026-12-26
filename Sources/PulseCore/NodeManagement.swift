@@ -191,8 +191,19 @@ package struct NodeManager: Sendable {
                        body: JSONEncoder().encode(["name": value]), code: code)
     }
 
+    // Lite rewrites traffic_limit and traffic_limit_type in common:getNodes.
+    // Read the configured quota only when an account opens this node's editor.
+    package func configuration(for server: Server) async throws -> Server {
+        guard server.backend == panel.backend, server.source == nil else { throw AdminError.conflict }
+        guard panel.backend == .lite else { return server }
+        let record: LiteConfiguration = try await client.fetch(panel.request(path(server.id)))
+        guard record.server.id == server.id else { throw AdminError.conflict }
+        return record.server
+    }
+
     package func save(_ settings: NodeSettings, replacing server: Server, code: String = "") async throws {
         guard server.backend == panel.backend, server.source == nil else { throw AdminError.conflict }
+        if panel.backend == .lite && server.plan.lite?.configured != true { throw AdminError.incomplete }
         let fields = try settings.patch(from: NodeSettings(server), backend: panel.backend)
         if fields.isEmpty { return }
         try await send(path(server.id) + (hub ? "" : "/edit"), method: hub ? "PUT" : "POST",

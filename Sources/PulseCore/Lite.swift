@@ -7,6 +7,7 @@ package struct LiteInfo: Sendable, Equatable {
     package let nextReset: Date?
     package let residual: String?
     package let expires: Date?
+    let configured: Bool
     let baseLimit: Double?
     let baseMethod: TrafficMethod
 
@@ -19,7 +20,8 @@ package struct LiteInfo: Sendable, Equatable {
         return !info.version.isEmpty && !info.deployment.isEmpty
     }
 
-    init(_ f: KeyedDecodingContainer<Key>) {
+    init(_ f: KeyedDecodingContainer<Key>, configured: Bool) {
+        self.configured = configured
         bandwidth = f.string("bandwidth")
         nextReset = f.isoDate("traffic_reset_at")
         expires = f.isoDate("expired_at")

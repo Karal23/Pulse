@@ -38,6 +38,13 @@ internal fun Manage(
     var refresh by remember(session) { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(false) }
     var force by remember { mutableStateOf(false) }
+    fun editNode(row: RowData) {
+        if (model.selected?.str("backend") == "lite") {
+            model.action("nodeConfiguration", fields + ("id" to row.str("id"))) { reply ->
+                form = "saveNode" to reply.getJSONObject("configured")
+            }
+        } else form = "saveNode" to row
+    }
     fun reload() {
         force = true
         refresh++
@@ -226,7 +233,7 @@ internal fun Manage(
                                 Modifier.fillMaxWidth()
                                     .heightIn(min = 77.dp)
                                     .press(ordered == null && row.flag("editable") && !loading) {
-                                        form = "saveNode" to row
+                                        editNode(row)
                                     }
                                     .padding(horizontal = 18.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -296,7 +303,7 @@ internal fun Manage(
                                                     text = { Label("编辑服务器", 16) },
                                                     onClick = {
                                                         menu = false
-                                                        form = "saveNode" to row
+                                                        editNode(row)
                                                     },
                                                 )
                                                 if (!cf)

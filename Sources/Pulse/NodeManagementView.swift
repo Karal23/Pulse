@@ -90,7 +90,12 @@ struct NodeManagementView: View {
                 switch page {
                 case .add: AddNode(panel: panel, manager: manager)
                 case .settings: SiteEditor(panel: panel, manager: manager)
-                case .edit(let server): NodeEditor(panel: panel, manager: manager, server: server)
+                case .edit(let server):
+                    if panel.backend == .lite {
+                        NodeConfiguration(panel: panel, manager: manager, server: server)
+                    } else {
+                        NodeEditor(panel: panel, manager: manager, server: server)
+                    }
                 case .probes(let server): AssignmentEditor(panel: panel, manager: manager, server: server)
                 }
             }
@@ -134,6 +139,37 @@ private struct AddNode: View {
                     InputRow(name: "名称", value: $name, hint: "必填", id: "newNodeName")
                 } footer: {
                     Text("新服务器默认对面板访客可见。创建后可调整可见性和套餐，在面板后台完成探针安装。")
+                }
+            }
+        }
+    }
+}
+
+private struct NodeConfiguration: View {
+    let panel: Panel
+    let manager: NodeManager
+    let server: Server
+    @Environment(Monitor.self) private var monitor
+    @Environment(\.dismiss) private var dismiss
+    @State private var configuration: Server?
+    @State private var issue: String?
+
+    var body: some View {
+        Group {
+            if let configuration {
+                NodeEditor(panel: panel, manager: manager, server: configuration)
+            } else if let issue {
+                ContentUnavailableView {
+                    Label("无法读取配置", systemImage: "exclamationmark.circle")
+                } description: {
+                    Text(issue)
+                } actions: {
+                    Button("关闭") { dismiss() }
+                }
+            } else {
+                ProgressView("正在读取配置…").task {
+                    do { configuration = try await manager.configuration(for: server) }
+                    catch { issue = monitor.adminMessage(error, from: panel) }
                 }
             }
         }

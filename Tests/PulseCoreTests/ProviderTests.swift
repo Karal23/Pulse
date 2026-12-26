@@ -50,7 +50,7 @@ private let liteInventory = #"""
  "net_total_up":324,"net_total_down":427,"ping":{"12":{"name":"West","latest":-1,"loss":100}}}}},
  {"id":6,"result":{"b":{"uuid":"b","name":"Ace","weight":1},
  "a":{"uuid":"a","name":"Zephyr","region":"🇨🇦","region_override":"🇯🇵","weight":8,
- "traffic_limit":1073741824,"traffic_limit_type":"up","traffic_reset_day":0,
+ "traffic_limit":2147483648,"traffic_limit_type":"max","traffic_reset_day":0,
  "effective_traffic_limit":2147483648,"effective_traffic_type":"max","bandwidth":"1 Gbps",
  "expired_at":"2028-04-08T09:28:09+08:00","traffic_reset_at":"2028-04-01T00:00:00+08:00",
  "remaining_value":"3.2500","remaining_value_currency":"USD"}}}]
@@ -79,6 +79,12 @@ private final class ProviderStub: URLProtocol {
         case ("komari.test", "/api/servers"): response = "<html></html>"
         case ("lite.test", "/api/version"):
             response = #"{"data":{"version":"2.4.0","deployment":"linux"}}"#
+        case ("lite.test", "/api/admin/client/a"):
+            guard request.value(forHTTPHeaderField: "Cookie") == "session_token=fixture" else {
+                code = 401
+                break
+            }
+            response = #"{"uuid":"a","name":"Zephyr","traffic_limit":1073741824,"traffic_limit_type":"up","effective_traffic_limit":2147483648,"effective_traffic_type":"max","expired_at":"2028-04-08T09:28:09+08:00","traffic_reset_day":0}"#
         case ("lite.test", "/api/login"):
             code = 401
             response = #"{"message":"2FA code is required"}"#
@@ -175,7 +181,11 @@ private func transport() -> PanelClient {
     #expect(host.plan.lite?.bandwidth == "1 Gbps")
     let route = try #require(host.metrics.activeProbes.first)
     #expect(host.metrics.value(.loss(route)) == 100 && host.metrics.value(.ping(route)) == nil)
-    let initial = NodeSettings(host)
+    let signed = lite.signedIn(as: "Tester", token: "fixture")
+    let manager = try #require(NodeManager(client: client, panel: signed))
+    await #expect(throws: AdminError.incomplete) { try await manager.save(NodeSettings(host), replacing: host) }
+    let settings = try await manager.configuration(for: host)
+    let initial = NodeSettings(settings)
     #expect(initial.limit == "1" && initial.method == .ul && initial.resetDay == 0)
     var updated = initial
     updated.expiry = ServicePlan.parse("2028-04-09")
