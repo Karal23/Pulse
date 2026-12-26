@@ -116,6 +116,7 @@ struct ServerDetail: View {
 }
 
 private struct MachineSnapshot: View {
+    @Environment(\.pulseTheme) private var theme
     let dashboard: Dashboard
     let server: Server
     let live: HistoryWindow
@@ -181,26 +182,34 @@ private struct MachineSnapshot: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(spacing: 12) {
+                VStack(spacing: theme.compact ? 8 : 12) {
                     if issue != nil || monitor.problem != nil || (loaded && !ready) {
                         notices.padding(.horizontal, 6)
                     }
-                    VStack(spacing: 0) {
-                        resources
-                        network {
-                            withAnimation(transition) {
-                                showingPlan = true
-                                proxy.scrollTo(Block.plan, anchor: .top)
+                    ForEach(theme.detail, id: \.self) { block in
+                        switch block {
+                        case "resources":
+                            VStack(spacing: 0) {
+                                resources
+                                network {
+                                    withAnimation(transition) {
+                                        showingPlan = true
+                                        proxy.scrollTo(Block.plan, anchor: .top)
+                                    }
+                                }
                             }
+                            .metricGroup()
+                        case "lines":
+                            if !probeOrder.isEmpty { lines.id(Block.lines) }
+                        case "plan":
+                            MachinePlan(server: server, date: monitor.lastContact ?? .now, expanded: $showingPlan)
+                                .id(Block.plan)
+                        case "machine":
+                            additional
+                            MachineInformation(server: server, sample: cursor?.metrics).equatable()
+                        default: EmptyView()
                         }
                     }
-                    .metricGroup()
-                    if !probeOrder.isEmpty { lines.id(Block.lines) }
-                    MachinePlan(server: server, date: monitor.lastContact ?? .now, expanded: $showingPlan)
-                        .id(Block.plan)
-                    additional
-                    MachineInformation(server: server, sample: cursor?.metrics)
-                        .equatable()
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 4)
@@ -238,7 +247,7 @@ private struct MachineSnapshot: View {
             controls.padding(.horizontal, 22)
         }
         .background {
-            LinearGradient(colors: [.pulse.opacity(0.085), .clear],
+            LinearGradient(colors: [theme.accent.opacity(0.085), .clear],
                            startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.42))
                 .background(Color.page).ignoresSafeArea()
         }

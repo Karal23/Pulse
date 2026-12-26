@@ -13,12 +13,16 @@ struct PulseApp: App {
 
 private struct PulseRoot: View {
     let monitor: Monitor
+    @AppStorage(PulseTheme.preference) private var themeData = Data()
     @AppStorage("appearance") private var appearance = AppAppearance.system
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+    @State private var openedTheme: ThemeDocument?
+    @State private var themeError: String?
 
     var body: some View {
+        let theme = (try? PulseTheme.read(themeData)) ?? .standard
         ZStack {
             if let panel = monitor.panel {
                 Overview(panel: panel)
@@ -33,11 +37,26 @@ private struct PulseRoot: View {
             }
         }
         .environment(monitor)
+        .onOpenURL { url in
+            guard url.isFileURL, url.pathExtension.lowercased() == "pulsetheme" else { return }
+            Task {
+                do { openedTheme = ThemeDocument(try await ThemeDocument.read(url)) }
+                catch { themeError = error.localizedDescription }
+            }
+        }
+        .sheet(item: $openedTheme) { file in
+            NavigationStack { ThemeEditor(theme: file.theme, modal: true) }
+                .preferredColorScheme(appearance.scheme)
+        }
+        .alert("无法导入主题", isPresented: Binding(
+            get: { themeError != nil }, set: { if !$0 { themeError = nil } }
+        )) { Button("好", role: .cancel) {} } message: { Text(themeError ?? "") }
         .environment(\.ambientMotion, phase == .active && !lowPower && !reduceMotion)
         .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
             lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
         }
-        .tint(.pulse)
+        .environment(\.pulseTheme, theme)
+        .tint(theme.accent)
         .preferredColorScheme(appearance.scheme)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: monitor.panel == nil)
         .alert("登录已过期", isPresented: Binding(

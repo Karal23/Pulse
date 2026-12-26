@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "name": "青屿",
+  "light": "#006E66",
+  "dark": "#53DBC5",
+  "radius": 15,
+  "compact": true,
+  "home": ["status", "plans", "totals"],
+  "comparison": ["plans", "resources", "network"],
+  "detail": ["lines", "resources", "plan", "machine"]
+}

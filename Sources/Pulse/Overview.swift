@@ -275,6 +275,7 @@ private struct PanelCollection: View {
     var body: some View {
         NavigationStack {
             List {
+                Section { ThemeLink() }
                 ForEach(monitor.library.entries) { entry in
                     Button { editing = entry } label: {
                         HStack(spacing: 12) {

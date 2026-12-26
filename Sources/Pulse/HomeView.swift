@@ -3,6 +3,7 @@ import SwiftUI
 import PulseCore
 
 struct HomeView: View {
+    @Environment(\.pulseTheme) private var theme
     let cluster: Cluster
     let dashboard: Dashboard
     let survey: LineSurvey
@@ -58,7 +59,7 @@ struct HomeView: View {
                 ServerLink(server: server, online: server.isOnline(at: cluster.date), day: cluster.billingDay, dashboard: dashboard,
                            style: .home(cards), rise: rises[server.id], path: $path)
                     .listRowInsets(.horizontal, 16)
-                    .listRowInsets(.vertical, 5)
+                    .listRowInsets(.vertical, theme.compact ? 3 : 5)
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
             }
@@ -66,7 +67,7 @@ struct HomeView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background {
-            LinearGradient(colors: [Color.pulse.opacity(0.12), Color.pulse.opacity(0.035), .clear],
+            LinearGradient(colors: [theme.accent.opacity(0.12), theme.accent.opacity(0.035), .clear],
                            startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.48))
                 .background(alignment: .topLeading) {
                     RadialGradient(colors: [.ocean.opacity(0.16), .clear], center: .topLeading,
@@ -149,6 +150,7 @@ struct HomeView: View {
 }
 
 private struct HomeDigest: View {
+    @Environment(\.pulseTheme) private var theme
     let cluster: Cluster
     let rises: [LineSurvey.Line]
     @Binding var path: NavigationPath
@@ -170,17 +172,24 @@ private struct HomeDigest: View {
     var body: some View {
         let plans = PlanSummary(cluster)
         VStack(alignment: .leading, spacing: 0) {
-            status
-            if !cluster.online.isEmpty || cluster.monthlyTraffic.bytes != nil {
-                totals.padding(.top, 7)
-            }
-            if plans.limited > 0 || plans.dated > 0 {
-                Button { compare(.plans, .all) } label: {
-                    HomePlans(plans: plans, date: cluster.date, trafficBase: cluster.trafficBase)
+            ForEach(theme.home, id: \.self) { block in
+                switch block {
+                case "status": status
+                case "totals":
+                    if !cluster.online.isEmpty || cluster.monthlyTraffic.bytes != nil {
+                        totals.padding(.top, 7)
+                    }
+                case "plans":
+                    if plans.limited > 0 || plans.dated > 0 {
+                        Button { compare(.plans, .all) } label: {
+                            HomePlans(plans: plans, date: cluster.date, trafficBase: cluster.trafficBase)
+                        }
+                        .padding(.top, theme.compact ? 6 : 13)
+                        .accessibilityHint(plans.dated > 0 ? "按到期顺序查看各台服务器" : "按剩余流量查看各台服务器")
+                        .accessibilityIdentifier("homePlans")
+                    }
+                default: EmptyView()
                 }
-                .padding(.top, 13)
-                .accessibilityHint(plans.dated > 0 ? "按到期顺序查看各台服务器" : "按剩余流量查看各台服务器")
-                .accessibilityIdentifier("homePlans")
             }
         }
         .padding(.top, 5)

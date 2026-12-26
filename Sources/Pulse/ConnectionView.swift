@@ -10,6 +10,8 @@ struct ConnectionView: View {
     @Environment(\.verticalSizeClass) private var sizeClass
     @Environment(\.dynamicTypeSize) private var type
     @ScaledMetric private var editorHeight: CGFloat = 238
+    @Environment(\.pulseTheme) private var theme
+    @State private var showingTheme = false
     @AppStorage("appearance") private var appearance = AppAppearance.system
     @State private var address: String
     @State private var secret: String
@@ -47,6 +49,10 @@ struct ConnectionView: View {
         }
         .task(id: submitting) {
             if submitting { await connect() }
+        }
+        .sheet(isPresented: $showingTheme) {
+            NavigationStack { ThemeEditor(theme: theme, modal: true) }
+                .preferredColorScheme(scheme)
         }
         .sheet(item: $login) { target in
             LoginView(panel: target.panel, replacing: original?.url)
@@ -201,6 +207,8 @@ struct ConnectionView: View {
         .overlay(alignment: .topTrailing) {
             Menu {
                 appearancePicker
+                Button("主题与布局", systemImage: "paintpalette") { showingTheme = true }
+                    .accessibilityIdentifier("themeMenu")
             } label: {
                 Image(systemName: appearance.symbol)
                     .font(.title3)
@@ -312,6 +320,7 @@ struct ConnectionView: View {
                     } else {
                         appearancePicker.pickerStyle(.segmented)
                     }
+                    ThemeLink()
                 }
                 Section {
                     backendPicker

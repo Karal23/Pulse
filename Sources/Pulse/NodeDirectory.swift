@@ -15,6 +15,7 @@ struct NodeDirectory: View {
     @Environment(Monitor.self) private var monitor
     @Environment(\.dynamicTypeSize) private var type
     @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.pulseTheme) private var theme
     @AppStorage("fullReadings") private var defaultReadings = false
     @AppStorage("combinedReadings") private var combinedReadings = false
     private var fullReadings: Bool {
@@ -49,7 +50,9 @@ struct NodeDirectory: View {
     }
 
     private var sections: [ComparisonSection] {
-        ComparisonSection.allCases.filter { section in
+        let primary: [String: ComparisonSection] = ["resources": .resources, "network": .network, "plans": .plans]
+        let ordered = theme.comparison.compactMap { primary[$0] } + ComparisonSection.allCases.filter { !$0.primary }
+        return ordered.filter { section in
             switch section {
             case .resources, .network: return true
             case .plans: return !cluster.planColumns.isEmpty
@@ -117,7 +120,7 @@ struct NodeDirectory: View {
                 }
             }
             .listStyle(.insetGrouped)
-            .listSectionSpacing(15)
+            .listSectionSpacing(theme.compact ? 9 : 15)
             .contentMargins(.top, 10, for: .scrollContent)
             .refreshable { await monitor.refresh(); captureOrder(sortKey) }
             .toolbar { toolbar(proxy, sections: sections) }

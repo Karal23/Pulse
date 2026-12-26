@@ -97,6 +97,7 @@ private struct ServerRow: View, Equatable {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.pulseTheme) private var theme
     @ScaledMetric(relativeTo: .headline) private var onlineDotSize: CGFloat = 9
 
     // The only panel-wide input to this row is the probe labels. Reports
@@ -147,7 +148,7 @@ private struct ServerRow: View, Equatable {
                 plan
             }
         }
-        .padding(.vertical, 12)
+        .padding(.vertical, theme.compact ? 8 : 12)
     }
 
     private var plan: some View {

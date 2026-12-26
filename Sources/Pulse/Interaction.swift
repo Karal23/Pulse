@@ -1,5 +1,6 @@
 #if os(iOS)
 import SwiftUI
+import PulseCore
 
 extension EnvironmentValues {
     @Entry var ambientMotion = false
@@ -78,11 +79,12 @@ private struct ReadingSurface: View {
     var radius: CGFloat
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.pulseTheme) private var theme
 
     var body: some View {
         let dark = scheme == .dark
         let rim = contrast == .increased ? 0.22 : 0.07
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: radius + CGFloat(theme.radius - 22), style: .continuous)
         shape.fill(Color.surface)
             .overlay {
                 shape.strokeBorder(LinearGradient(colors: [
