@@ -32,6 +32,7 @@ internal fun Manage(
     var query by remember(session) { mutableStateOf("") }
     var rows by remember(session) { mutableStateOf<List<RowData>?>(null) }
     var form by remember(session) { mutableStateOf<Pair<String, RowData>?>(null) }
+    var deleting by remember(session) { mutableStateOf<RowData?>(null) }
     var sorting by remember(session) { mutableStateOf<List<RowData>?>(null) }
     var usageData by remember(session) { mutableStateOf<RowData?>(null) }
     var refresh by remember(session) { mutableIntStateOf(0) }
@@ -43,6 +44,7 @@ internal fun Manage(
     }
     fun saved() {
         form = null
+        deleting = null
         sorting = null
         refresh++
     }
@@ -278,8 +280,53 @@ internal fun Manage(
                                             Modifier.semantics { contentDescription = "已隐藏" },
                                         )
                                     if (!row.flag("editable")) Label("只读", 13, p.muted)
-                                    else if (cf) Symbol("chevron", 16, p.hint)
-                                    else Symbol("more", 20, p.accent)
+                                    else {
+                                        var menu by remember { mutableStateOf(false) }
+                                        Box {
+                                            PanelButton("more", "管理" + row.str("name"), p.accent) {
+                                                if (!model.busy && !loading) menu = true
+                                            }
+                                            DropdownMenu(
+                                                menu,
+                                                { menu = false },
+                                                shape = RoundedCornerShape(20.dp),
+                                                containerColor = p.card,
+                                            ) {
+                                                DropdownMenuItem(
+                                                    text = { Label("编辑服务器", 16) },
+                                                    onClick = {
+                                                        menu = false
+                                                        form = "saveNode" to row
+                                                    },
+                                                )
+                                                if (!cf)
+                                                    DropdownMenuItem(
+                                                        text = { Label("探测任务", 16) },
+                                                        onClick = {
+                                                            menu = false
+                                                            model.action(
+                                                                "assignments",
+                                                                fields + ("id" to row.str("id")),
+                                                            ) { reply ->
+                                                                form =
+                                                                    "saveAssignments" to
+                                                                        reply.getJSONObject(
+                                                                            "assignments"
+                                                                        )
+                                                            }
+                                                        },
+                                                    )
+                                                Rule()
+                                                DropdownMenuItem(
+                                                    text = { Label("删除服务器", 16, p.danger) },
+                                                    onClick = {
+                                                        menu = false
+                                                        deleting = row
+                                                    },
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -289,8 +336,23 @@ internal fun Manage(
         }
     }
     form?.let { (op, original) ->
-        AdminEditor(model, op, original, close = { form = null }) { patch ->
+        AdminEditor(model, op, original, rows.orEmpty(), close = { form = null }) { patch ->
             model.action(op, fields + patch) { saved() }
+        }
+    }
+    deleting?.let { row ->
+        DeleteServer(model, row, { deleting = null }) { code ->
+            model.action(
+                "deleteNode",
+                fields +
+                    mapOf(
+                        "id" to row.str("id"),
+                        "expectedName" to row.str("name"),
+                        "code" to code,
+                    ),
+            ) {
+                saved()
+            }
         }
     }
 }

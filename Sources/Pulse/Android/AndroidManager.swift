@@ -9,6 +9,7 @@ import PulseCore
     private var nodes = [Server]()
     private var cfSite: SiteSettings?
     private var nodeSite: PanelSite?
+    private var assignments: (id: String, tasks: [ProbeAssignment])?
     private var lastUsage: (data: CloudUsage, date: Date)?
 
     func reset() {
@@ -16,6 +17,7 @@ import PulseCore
         nodes.removeAll()
         cfSite = nil
         nodeSite = nil
+        assignments = nil
         lastUsage = nil
     }
 
@@ -28,10 +30,15 @@ import PulseCore
             result = try await manageNodes(operation, args, client, monitor)
         } else { throw AdminError.credentials }
         guard monitor.sessionID == session else { reset(); throw AdminError.expired }
-        if ["addNode", "saveNode", "saveSite", "order"].contains(operation) {
-            await monitor.refresh()
+        if ["addNode", "saveNode", "deleteNode", "saveSite", "saveAssignments", "order"].contains(operation) {
+            let affectsReadings = operation != "saveSite" || args.keys.contains {
+                ["name", "visible", "showPrice", "showTraffic", "showExpiry", "showProbes"].contains($0)
+                    || $0.hasPrefix("address.") || $0.hasPrefix("label.")
+            }
+            if affectsReadings { await monitor.refresh() }
             cf.removeAll()
             nodes.removeAll()
+            assignments = nil
         }
         return result
     }
@@ -61,16 +68,15 @@ import PulseCore
         case "site":
             let site = try await admin.settings()
             cfSite = site
-            return ["site": ["name": site.title, "visible": site.visible, "showPrice": site.showPrice,
-                             "showTraffic": site.showTraffic, "showExpiry": site.showExpiry, "showProbes": site.showProbes]]
+            return ["site": try site.editorFields()]
         case "saveSite":
             guard let site = cfSite else { throw AdminError.conflict }
             var draft = site
-            draft.visible = args["visible"].flatMap(Bool.init) ?? site.visible
-            draft.showPrice = args["showPrice"].flatMap(Bool.init) ?? site.showPrice
-            draft.showTraffic = args["showTraffic"].flatMap(Bool.init) ?? site.showTraffic
-            draft.showExpiry = args["showExpiry"].flatMap(Bool.init) ?? site.showExpiry
-            draft.showProbes = args["showProbes"].flatMap(Bool.init) ?? site.showProbes
+            try draft.edit(args, servers: cf)
+            // CF replaces the entire rules list. Avoid overwriting another editor's changes.
+            if draft.rules != site.rules, try await admin.settings().rules != site.rules {
+                throw AdminError.conflict
+            }
             try await admin.save(draft, replacing: site)
             cfSite = nil
         case "addNode":
@@ -83,6 +89,7 @@ import PulseCore
         case "saveNode":
             guard let row = cf.first(where: { $0.id == args["id"] }) else { throw AdminError.conflict }
             var value = row.configuration
+            value.editReporting(args)
             value.name = args["name"] ?? value.name
             value.group = args["group"] ?? value.group
             value.region = args["override"] ?? value.region
@@ -103,21 +110,29 @@ import PulseCore
                 value.expiry = date
             }
             try await admin.save(value, replacing: row)
+        case "deleteNode":
+            guard let row = cf.first(where: { $0.id == args["id"] }), row.canEdit,
+                  row.configuration.name == args["expectedName"],
+                  let latest = try await admin.servers(refresh: true).first(where: { $0.id == row.id }),
+                  latest.canEdit, latest.configuration == row.configuration else { throw AdminError.conflict }
+            try await admin.remove(id: row.id)
         case "order":
             let ids = try JSONDecoder().decode([String].self, from: Data((args["order"] ?? "").utf8))
-            guard Set(ids) == Set(cf.map(\.id)), try await admin.servers(refresh: true).map(\.id) == cf.map(\.id)
+            guard ids.count == cf.count, Set(ids) == Set(cf.map(\.id)), try await admin.servers(refresh: true).map(\.id) == cf.map(\.id)
             else { throw AdminError.conflict }
             try await admin.reorder(ids)
         case "manage":
             cf = try await admin.servers(refresh: args["force"] == "true")
             return ["managed": cf.map { row -> Object in
                 let value = row.configuration
-                return ["id": row.id, "name": value.name, "group": value.group, "region": row.effectiveRegion,
+                var item: Object = ["id": row.id, "name": value.name, "group": value.group, "region": row.effectiveRegion,
                         "online": row.online, "editable": row.canEdit, "hidden": value.hidden,
                         "override": value.region, "interfaces": value.interfaces, "tags": value.tags, "note": value.note,
                         "price": value.price, "currency": value.currency, "cycle": value.cycle, "renews": value.renews,
                         "expiry": value.expiry, "limit": value.limit, "method": value.method,
                         "alertPercent": value.alertPercent, "resetDay": value.resetDay]
+                item.merge(value.reportingFields) { old, _ in old }
+                return item
             }]
         default: throw AdminError.rejected
         }
@@ -146,6 +161,25 @@ import PulseCore
             nodeSite = nil
         case "addNode":
             try await client.add(name: args["name"] ?? "", code: code)
+        case "deleteNode":
+            guard let row = nodes.first(where: { $0.id == args["id"] }), row.name == args["expectedName"],
+                  let latest = monitor.dashboard?.server(id: row.id), NodeSettings(latest) == NodeSettings(row)
+            else { throw AdminError.conflict }
+            try await client.remove(row, code: code)
+        case "assignments":
+            guard let row = nodes.first(where: { $0.id == args["id"] }) else { throw AdminError.conflict }
+            let tasks = try await client.assignments()
+            assignments = (row.id, tasks)
+            let enabled = tasks.filter { $0.members.contains(row.id) }.map(\.id).sorted()
+            let choices: [Object] = tasks.map { ["id": $0.id, "name": $0.name, "kind": $0.kind, "interval": $0.interval] }
+            return ["assignments": ["id": row.id, "name": row.name, "tasks": choices, "selection": enabled]]
+        case "saveAssignments":
+            guard let draft = assignments, draft.id == args["id"],
+                  let row = nodes.first(where: { $0.id == draft.id }),
+                  let encoded = args["selection"],
+                  let ids = try? JSONDecoder().decode([Int].self, from: Data(encoded.utf8)),
+                  Set(ids).count == ids.count else { throw AdminError.conflict }
+            try await client.assign(Set(ids), to: row, previous: draft.tasks, code: code)
         case "saveNode":
             guard let row = nodes.first(where: { $0.id == args["id"] }) else { throw AdminError.conflict }
             var value = NodeSettings(row)

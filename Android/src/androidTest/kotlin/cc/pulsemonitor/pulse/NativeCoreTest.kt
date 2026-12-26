@@ -19,6 +19,48 @@ class NativeCoreTest {
     private fun connect(address: String, vararg args: Pair<String, String>) =
         request("connect", "address" to address, *args).getJSONObject("state")
 
+    private fun removeNewServer(context: Pair<String, String>, name: String, code: String = "") {
+        val rows = request("manage", context).rows("managed")
+        val id = "id" to rows.single { it.str("name") == name }.str("id")
+        val stale = Bridge.execute("deleteNode", mapOf(context, id, "expectedName" to "原名称"))
+        assertTrue(stale.has("error"))
+        request("deleteNode", context, id, "expectedName" to name, "code" to code)
+        val remaining = request("manage", context).rows("managed")
+        assertEquals(rows.map { it.str("id") } - id.second, remaining.map { it.str("id") })
+        assertTrue(
+            Bridge.execute("deleteNode", mapOf(context, id, "expectedName" to name)).has("error")
+        )
+    }
+
+    private fun checkPanelTasks(context: Pair<String, String>, code: String = "") {
+        val servers = request("manage", context).rows("managed")
+        val first = "id" to servers.first().str("id")
+        fun selected(): String {
+            val tasks = request("assignments", context, first).getJSONObject("assignments")
+            assertEquals("广州联通", tasks.rows("tasks").single().str("name"))
+            assertFalse(tasks.toString().contains("target"))
+            return tasks.str("selection")
+        }
+        assertEquals("[7]", selected())
+        val wrong = "id" to servers[1].str("id")
+        assertTrue(
+            Bridge.execute("saveAssignments", mapOf(context, wrong, "selection" to "[]"))
+                .has("error")
+        )
+        assertTrue(
+            Bridge.execute("saveAssignments", mapOf(context, first, "selection" to "[55]"))
+                .has("error")
+        )
+        request("saveAssignments", context, first, "selection" to "[]", "code" to code)
+        request("manage", context)
+        assertEquals("[]", selected())
+        request("saveAssignments", context, first, "selection" to "[7]", "code" to code)
+        request("manage", context)
+        assertEquals("[7]", selected())
+        request("addNode", context, "name" to "临时节点", "code" to code)
+        removeNewServer(context, "临时节点", code)
+    }
+
     @Test
     fun themesCannotReadAPanelOrModifyItsSession() {
         val base = ThemeLayout()
@@ -82,6 +124,11 @@ class NativeCoreTest {
             assertEquals(6, fleet.getInt("online"))
             assertEquals("630 GB", fleet.traffic("remaining"))
             assertFalse(fleet.flag("manager"))
+            for (op in listOf("deleteNode", "saveSite", "assignments", "saveAssignments")) {
+                assertTrue(
+                    Bridge.execute(op, mapOf("session" to fleet.str("session"))).has("error")
+                )
+            }
             val id = fleet.rows("servers").first().str("id")
             val pin = request("pin", "id" to id).getJSONObject("state")
             assertTrue(pin.rows("servers").first { it.str("id") == id }.flag("pinned"))
@@ -177,6 +224,9 @@ class NativeCoreTest {
             assertEquals(quotas.num("updated"), request("usage", context).num("updated"))
             val cfSite = request("site", context).getJSONObject("site")
             assertFalse(cfSite.toString().contains("app_password"))
+            assertFalse(cfSite.toString().contains("sample"))
+            assertTrue(cfSite.flag("appPasswordEnabled"))
+            assertEquals(8, cfSite.rows("probes").size)
             assertTrue(cfSite.flag("showPrice"))
             request("saveSite", context, "showPrice" to "false")
             assertFalse(request("site", context).getJSONObject("site").flag("showPrice"))
@@ -188,6 +238,44 @@ class NativeCoreTest {
                 )
             assertTrue(staleEdit.str("error").contains("配置已变更"))
             val row = request("manage", context).rows("managed").first()
+            val rule =
+                RowData().apply {
+                    put("id", "cpu-warning")
+                    put("metric", "cpu")
+                    put("threshold", "87")
+                    put("name", "处理器占用")
+                    put("mode", "average")
+                    put("intervalMinutes", "6")
+                    put("servers", org.json.JSONArray(listOf(row.str("id"))))
+                }
+            request("site", context)
+            assertTrue(Bridge.execute("saveSite", mapOf(context, "hours" to "[24]")).has("error"))
+            assertTrue(
+                Bridge.execute("saveSite", mapOf(context, "trafficAlert" to "101")).has("error")
+            )
+            val rules = org.json.JSONArray().put(rule).toString()
+            request(
+                "saveSite",
+                context,
+                "hours" to "[0,2,20]",
+                "label.ct" to "沿海线路",
+                "address.ct" to "sample.test:443",
+                "offlineMinutes" to "5",
+                "reminderHour" to "14",
+                "trafficAlert" to "94",
+                "rules" to rules,
+            )
+            val saved = request("site", context).getJSONObject("site")
+            assertEquals("[0,2,20]", saved.str("hours"))
+            assertEquals("沿海线路", saved.str("label.ct"))
+            assertEquals("sample.test:443", saved.str("address.ct"))
+            assertEquals("5", saved.str("offlineMinutes"))
+            assertEquals("14", saved.str("reminderHour"))
+            assertEquals("94", saved.str("trafficAlert"))
+            assertEquals(row.str("id"), saved.rows("rules").single().labels("servers").single())
+            request("saveSite", context, "rules" to "[]")
+            assertTrue(request("site", context).getJSONObject("site").rows("rules").isEmpty())
+            request("manage", context)
             val target = "id" to row.str("id")
             val invalid =
                 Bridge.execute("saveNode", mapOf(context, target, "expiry" to "2029-02-29"))
@@ -199,12 +287,22 @@ class NativeCoreTest {
                 "name" to "东京 · 编辑",
                 "limit" to "420",
                 "expiry" to "2030-08-09",
+                "address.cu" to "line.test:443",
+                "collectInterval" to "5",
+                "pingMode" to "icmp",
+                "silenceOffline" to "true",
             )
             val updated = request("manage", context).rows("managed").first()
             assertEquals("东京 · 编辑", updated.str("name"))
             assertEquals(row.str("group"), updated.str("group"))
             assertEquals("420", updated.str("limit"))
             assertEquals("2030-08-09", updated.str("expiry"))
+            assertEquals("edge.test:443", updated.str("address.ct"))
+            assertEquals("0", updated.str("address.node_1"))
+            assertEquals("line.test:443", updated.str("address.cu"))
+            assertEquals("5", updated.str("collectInterval"))
+            assertEquals("icmp", updated.str("pingMode"))
+            assertTrue(updated.flag("silenceOffline"))
             val ids = org.json.JSONArray(managed.map { it.str("id") }.reversed())
             request("order", context, "order" to ids.toString())
             assertEquals(
@@ -213,10 +311,18 @@ class NativeCoreTest {
             )
             request("addNode", context, "name" to "新节点")
             assertEquals(5, request("manage", context).rows("managed").size)
+            removeNewServer(context, "新节点")
             val logout = request("signOut").getJSONObject("state")
             assertFalse(logout.flag("manager"))
             assertNotEquals(admin.str("session"), logout.str("session"))
             assertTrue(Bridge.execute("manage", mapOf(context)).has("error"))
+            assertTrue(
+                Bridge.execute(
+                        "deleteNode",
+                        mapOf(context, target, "expectedName" to updated.str("name")),
+                    )
+                    .has("error")
+            )
             val auth =
                 connect(
                     "k-lock.test",
@@ -238,6 +344,7 @@ class NativeCoreTest {
             )
             assertEquals("生产组", request("manage", kSession).rows("managed").first().str("group"))
             assertTrue(request("site", kSession).getJSONObject("site").str("name").isNotEmpty())
+            checkPanelTasks(kSession, "111111")
             val lockedHub =
                 connect(
                     "hub-lock.test",
@@ -253,6 +360,7 @@ class NativeCoreTest {
             val hNode = request("manage", hSession).rows("managed").first()
             request("saveNode", hSession, "id" to hNode.str("id"), "name" to "测试节点")
             assertEquals("测试节点", request("manage", hSession).rows("managed").first().str("name"))
+            checkPanelTasks(hSession)
 
             val large = connect("forty.test")
             val nodes = large.rows("servers")
