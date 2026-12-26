@@ -14,6 +14,9 @@ struct ConnectionView: View {
     @State private var address: String
     @State private var secret: String
     @State private var userAgent: String
+    @State private var backend: PanelKind?
+    @State private var nickname: String
+    @State private var wantsLogin = false
     @State private var editingAgent = false
     @State private var login: SignInTarget?
     @State private var confirmLogout = false
@@ -34,6 +37,8 @@ struct ConnectionView: View {
         _address = State(initialValue: panel?.url.absoluteString ?? "")
         _secret = State(initialValue: panel?.password ?? "")
         _userAgent = State(initialValue: panel?.userAgent ?? "")
+        _backend = State(initialValue: panel?.backend)
+        _nickname = State(initialValue: panel?.nickname ?? "")
     }
 
     var body: some View {
@@ -44,7 +49,7 @@ struct ConnectionView: View {
             if submitting { await connect() }
         }
         .sheet(item: $login) { target in
-            LoginView(panel: target.panel)
+            LoginView(panel: target.panel, replacing: original?.url)
                 .preferredColorScheme(scheme)
         }
         .sheet(isPresented: $editingAgent) {
@@ -62,6 +67,10 @@ struct ConnectionView: View {
             errorText = nil
         }
         .onChange(of: secret) { _, _ in errorText = nil }
+        .onChange(of: backend) {
+            if !showsSecret { secret = "" }
+            errorText = nil
+        }
         .onChange(of: userAgent) { _, _ in errorText = nil }
     }
 
@@ -81,20 +90,24 @@ struct ConnectionView: View {
                             .allowsHitTesting(false)
                             .accessibilityHidden(true)
                     }
-                    Text("Pulse")
+                    Text(monitor.panel == nil ? "Pulse" : "添加面板")
                         .font(.system(.largeTitle, design: .rounded, weight: .bold))
                         .fontWidth(.expanded)
                         .accessibilityAddTraits(.isHeader)
-                    Text("连接 CF-Server-Monitor 面板")
+                    Text("CF-Server-Monitor · Komari · 极简探针")
                         .font(.body)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                         .padding(.top, 7)
                     VStack(spacing: 9) {
                         VStack(spacing: 0) {
-                            addressField.padding(.vertical, 6)
+                            backendPicker
                             Divider().padding(.leading, type.isAccessibilitySize ? 0 : 38)
-                            secretField.padding(.vertical, 6)
+                            addressField.padding(.vertical, 6)
+                            if showsSecret {
+                                Divider().padding(.leading, type.isAccessibilitySize ? 0 : 38)
+                                secretField.padding(.vertical, 6)
+                            }
                         }
                         .padding(.horizontal, 16)
                         .readingSurface()
@@ -175,6 +188,16 @@ struct ConnectionView: View {
                 .background(Color.page)
                 .ignoresSafeArea()
         }
+        .overlay(alignment: .topLeading) {
+            if monitor.panel != nil {
+                Button("取消", systemImage: "xmark", role: .cancel) { dismiss() }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.glass)
+                    .controlSize(.large)
+                    .padding(.leading, 16)
+                    .accessibilityIdentifier("cancelAdd")
+            }
+        }
         .overlay(alignment: .topTrailing) {
             Menu {
                 appearancePicker
@@ -207,7 +230,41 @@ struct ConnectionView: View {
     }
 
     private var accessHint: some View {
-        Text("私有面板可登录或填 App 口令").foregroundStyle(.secondary)
+        Text(showsSecret ? "CF 面板可填只读 App 口令" : "私有面板请登录").foregroundStyle(.secondary)
+    }
+
+    private var showsSecret: Bool { backend == nil || backend == .cf }
+
+    private var backendPicker: some View {
+        HStack(spacing: 14) {
+            if !type.isAccessibilitySize {
+                Image(systemName: "square.stack.3d.up").frame(width: 24)
+                    .foregroundStyle(.secondary).accessibilityHidden(true)
+            }
+            Text("面板类型").fixedSize(horizontal: !type.isAccessibilitySize, vertical: true)
+            Spacer(minLength: 0)
+            Menu {
+                Picker("面板类型", selection: $backend) {
+                    if original == nil { Text("自动识别").tag(nil as PanelKind?) }
+                    ForEach(PanelKind.allCases, id: \.self) { choice in
+                        Text(choice.title).tag(Optional(choice))
+                    }
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Text(backend?.title ?? "自动识别")
+                        .lineLimit(type.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.8)
+                    Image(systemName: "chevron.up.chevron.down").font(.caption)
+                }
+                .frame(minHeight: 44).contentShape(.rect)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("面板类型")
+            .accessibilityValue(backend?.title ?? "自动识别")
+            .accessibilityIdentifier("panelKind")
+        }
+        .frame(minHeight: 48)
+        .disabled(submitting)
     }
 
     private var agentButton: some View {
@@ -243,6 +300,7 @@ struct ConnectionView: View {
 
     private var edited: Bool {
         address != original?.url.absoluteString || secret != original?.password || userAgent != (original?.userAgent ?? "")
+            || nickname != (original?.nickname ?? "") || backend != original?.backend
     }
 
     private var editor: some View {
@@ -256,8 +314,17 @@ struct ConnectionView: View {
                     }
                 }
                 Section {
+                    backendPicker
+                    HStack(spacing: 14) {
+                        if !type.isAccessibilitySize {
+                            Image(systemName: "pencil").frame(width: 24).foregroundStyle(.secondary)
+                        }
+                        TextField("面板别名（可选）", text: $nickname)
+                            .disabled(submitting)
+                            .accessibilityIdentifier("nickname")
+                    }
                     addressField
-                    secretField
+                    if showsSecret { secretField }
                     agentButton
                 } header: {
                     Text("面板")
@@ -268,7 +335,7 @@ struct ConnectionView: View {
                     Section { errorMessage(errorText) }
                 }
                 Section {
-                    if let original, let account = original.account,
+                    if let original, backend == original.backend, let account = original.account,
                        (try? Panel(address: address).url) == original.url {
                         LabeledContent("已登录", value: account.username)
                             .privacySensitive()
@@ -279,7 +346,7 @@ struct ConnectionView: View {
                                 Button("退出登录", role: .destructive) { monitor.signOut(from: original) }
                                     .accessibilityIdentifier("confirmLogout")
                             } message: {
-                                Text("退出后将按访客或只读 App 口令的权限重新读取面板。")
+                                Text(original.password.isEmpty ? "退出后将以访客身份访问这个面板。" : "退出后将用只读 App 口令访问这个面板。")
                             }
                     } else {
                         Button("登录面板", systemImage: "person.crop.circle", action: showLogin)
@@ -294,7 +361,7 @@ struct ConnectionView: View {
                         .confirmationDialog("从本机移除面板？", isPresented: $confirmRemoval, titleVisibility: .visible) {
                             Button("移除", role: .destructive) {
                                 do {
-                                    try monitor.forget()
+                                    if let original { try monitor.forget(original) }
                                     dismiss()
                                 } catch { errorText = PanelError.message(for: error) }
                             }
@@ -373,27 +440,49 @@ struct ConnectionView: View {
     }
 
     private func showLogin() {
-        focused = nil
-        do { login = SignInTarget(panel: try Panel(address: address, password: secret, userAgent: userAgent)) }
-        catch { errorText = PanelError.message(for: error) }
+        start(login: true)
     }
 
     private func submit() {
+        start(login: false)
+    }
+
+    private func start(login: Bool) {
         guard canSubmit else { return }
+        wantsLogin = login
         focused = nil
         errorText = nil
         submitting = true
     }
 
     private func connect() async {
+        var identified: Panel?
         do {
-            let candidate = try original?.updating(address: address, password: secret, userAgent: userAgent)
-                ?? Panel(address: address, password: secret, userAgent: userAgent)
-            try await monitor.connect(candidate)
-            if original != nil { dismiss() }
+            let candidate = try original?.updating(address: address, password: secret, userAgent: userAgent,
+                                                   backend: backend, nickname: nickname)
+                ?? Panel(address: address, password: secret, userAgent: userAgent, backend: backend ?? .cf)
+            if monitor.library.entries.contains(where: { $0.id == candidate.url && $0.id != original?.url }) {
+                throw PanelError.duplicate
+            }
+            var resolved = candidate
+            var initial: Dashboard?
+            if backend == nil { (resolved, initial) = try await monitor.client.identify(candidate, forLogin: wantsLogin) }
+            try Task.checkCancellation()
+            if wantsLogin {
+                submitting = false
+                login = SignInTarget(panel: resolved)
+                return
+            }
+            identified = resolved
+            try await monitor.connect(resolved, replacing: original?.url, initial: initial)
         } catch {
             submitting = false
             guard !Task.isCancelled else { return }
+            if let identified, identified.backend != .cf, identified.account == nil, error as? PanelError == .access {
+                backend = identified.backend
+                login = SignInTarget(panel: identified)
+                return
+            }
             errorText = PanelError.message(for: error)
         }
     }

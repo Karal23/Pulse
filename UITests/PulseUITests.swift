@@ -35,7 +35,15 @@ final class PulseUITests: XCTestCase {
     private func launchUnconfigured() {
         continueAfterFailure = false
         app.launch()
-        if element("settings").waitForExistence(timeout: 3) { removePanel() }
+        // A failed run can leave a combined workspace in the test Keychain.
+        while element("settings").waitForExistence(timeout: 3) {
+            waitFor("settings").tap()
+            let profile = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'editPanel-'")).firstMatch
+            if profile.exists { profile.tap() }
+            waitFor("移除面板").tap()
+            waitFor("移除").tap()
+            if element("connect").waitForExistence(timeout: 2) { break }
+        }
         XCTAssertFalse(waitFor("connect").isEnabled)
     }
 
@@ -300,6 +308,104 @@ final class PulseUITests: XCTestCase {
         XCTAssertTrue(app.tabBars.buttons["管理"].waitForNonExistence(timeout: 10))
     }
 
+    func testCombinedPanelsRestorePinsAndReadFromTheRightServer() {
+        launchUnconfigured()
+        enter("komari.test", into: "address")
+        waitFor("connect").tap()
+        XCTAssertEqual(waitFor("allNodes").label, "2 台全部在线")
+        waitFor("server-node-0").tap()
+        XCTAssertTrue(waitFor("planShortcut").label.contains("247 GB"))
+        XCTAssertEqual(waitFor("route-task_7").label, "广州联通")
+        for metric in ["CPU", "内存", "磁盘"] {
+            XCTAssertTrue(app.buttons["metric-" + metric].waitForExistence(timeout: 15))
+        }
+        waitFor("pin").tap()
+        waitFor("BackButton").tap()
+        waitFor("panelSwitcher").tap()
+        waitFor("addPanel").tap()
+        enter("hub.test", into: "address")
+        waitFor("connect").tap()
+        waitFor("server-1")
+        XCTAssertTrue(waitFor("homePlans").label.contains("318 GB"))
+        XCTAssertTrue(waitFor("homeTraffic").label.contains("550 GB"))
+        waitFor("panelSwitcher").tap()
+        waitFor("showAllPanels").tap()
+        XCTAssertTrue(waitFor("server-0:node-0").label.contains("置顶"))
+        XCTAssertTrue(waitFor("server-1:1").label.contains("hub.test"))
+        XCTAssertEqual(waitFor("allNodes").label, "3/4 台在线")
+        XCTAssertFalse(app.tabBars.buttons["管理"].exists)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(waitFor("server-0:node-0").label.contains("置顶"))
+        waitFor("server-1:1").tap()
+        XCTAssertEqual(waitFor("pin").label, "置顶")
+        XCTAssertTrue(waitFor("planShortcut").label.contains("318 GB"))
+        XCTAssertEqual(waitFor("route-task_7").value as? String, "延迟 30 ms，区间丢包率 5%")
+        choosePeriod("7 天", publicAccess: false)
+        XCTAssertEqual(waitFor("route-task_7").value as? String, "延迟 30 ms，区间丢包率 1.7%")
+        waitFor("BackButton").tap()
+        waitFor("settings").tap()
+        waitFor("editPanel-hub.test").tap()
+        waitFor("移除面板").tap()
+        waitFor("移除").tap()
+        XCTAssertTrue(waitFor("server-node-0").label.contains("置顶"))
+        removePanel()
+    }
+
+    func testPrivateHubUsesEmergencyPasswordAndRevokesPrivateReadings() {
+        launchUnconfigured()
+        enter("hub-lock.test", into: "address")
+        waitFor("connect").tap()
+        enter("sample", into: "loginPassword")
+        XCTAssertFalse(element("loginName").exists)
+        waitFor("signIn").tap()
+        waitFor("server-3")
+        declinePasswordSave()
+        tab("管理")
+        waitFor("providerSite")
+        XCTAssertFalse(element("cloudUsage").exists)
+        waitFor("manage-1").tap()
+        enter("LAB", into: "editNodeGroup")
+        waitFor("adminSave").tap()
+        waitFor("manage-1")
+        tab("总览")
+        XCTAssertTrue(waitFor("server-1").label.contains("LAB"))
+        signOut()
+        waitFor("面板访问受限")
+        XCTAssertFalse(element("server-3").exists)
+        removePanel()
+    }
+
+    func testKomariSecondFactorAndReadOnlyAPIKey() {
+        launchUnconfigured()
+        enter("k-lock.test", into: "address")
+        waitFor("loginPanel").tap()
+        enter("Tester", into: "loginName")
+        enter("sample", into: "loginPassword")
+        waitFor("signIn").tap()
+        XCTAssertTrue(waitFor("loginError").label.contains("两步验证"))
+        enter("111111", into: "loginCode")
+        waitFor("signIn").tap()
+        waitFor("server-node-2")
+        declinePasswordSave()
+        tab("管理")
+        waitFor("manage-node-2")
+        waitFor("providerSite").tap()
+        XCTAssertEqual(waitFor("siteName").value as? String, "星河网络")
+        XCTAssertEqual(waitFor("publicAccess").value as? String, "0")
+        waitFor("adminCancel").tap()
+        tab("总览")
+        signOut()
+        waitFor("面板访问受限")
+        waitFor("登录面板").tap()
+        waitFor("API Key").tap()
+        enter("sample-key", into: "loginPassword")
+        waitFor("signIn").tap()
+        waitFor("server-node-2")
+        XCTAssertFalse(app.tabBars.buttons["管理"].exists)
+        removePanel()
+    }
+
     func testVisitorAndAccountUseTheSameDashboard() {
         launchUnconfigured()
         enter("team.test", into: "address")
@@ -452,6 +558,9 @@ final class PulseUITests: XCTestCase {
         waitFor("sort-default")
         XCTAssertTrue(waitFor("需关注").isSelected)
         waitFor("server-node-1").tap()
+        // A live value is already visible while the history request is in flight.
+        // Rows only become interactive once the corresponding plots are ready.
+        XCTAssertTrue(app.buttons["route-node_1"].waitForExistence(timeout: 15))
         let first = waitFor("route-node_1")
         XCTAssertTrue(first.label.contains("华北多线接入节点"))
         XCTAssertTrue((first.value as? String)?.contains("全丢包，丢包率 100%") == true)
@@ -516,6 +625,7 @@ final class PulseUITests: XCTestCase {
         waitFor("server-node-2")
         XCTAssertFalse(element("server-node-0").exists)
         waitFor("全部").tap()
+        XCTAssertTrue(waitFor("全部").isSelected)
         waitFor("sort-CPU").tap()
         XCTAssertLessThan(waitFor("server-node-3").frame.minY, waitFor("server-node-0").frame.minY)
         XCTAssertLessThan(element("server-node-0").frame.minY, element("server-node-2").frame.minY)

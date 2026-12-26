@@ -23,12 +23,17 @@ extension AdditionalReading {
 }
 
 extension ServicePlan {
+    func trafficText(_ bytes: Double) -> String {
+        Format.bytes(bytes, base: trafficBase)
+    }
+
     var rule: String {
         switch method {
         case .total: "上传与下载之和"
         case .dl: "仅下载"
         case .ul: "仅上传"
         case .max: "上传与下载取较大值"
+        case .min: "上传与下载取较小值"
         }
     }
 
@@ -43,7 +48,14 @@ extension ServicePlan {
         case "three_years": "3 年"
         case "four_years": "4 年"
         case "five_years": "5 年"
-        default: ""
+        case "monthly": "月"
+        case "quarterly": "季"
+        case "semiannual": "半年"
+        case "yearly": "年"
+        case "biennial": "2 年"
+        case "triennial": "3 年"
+        case "once": "一次性"
+        default: cycle.flatMap { $0.hasSuffix("天") || $0.hasSuffix("个月") ? $0 : nil } ?? ""
         }
         guard Double(price) != nil else { return price }
         return (currency ?? "") + price + (period.isEmpty ? "" : " / " + period)
@@ -58,11 +70,11 @@ extension ServicePlan {
 extension Server {
     var balanceLabel: String {
         guard let allowance else { return plan.limit == nil ? "未设限额" : "余量未知" }
-        return "剩余 " + Format.bytes(allowance.remaining)
+        return "剩余 " + plan.trafficText(allowance.remaining)
     }
 
     var quotaLabel: String {
-        if let allowance, allowance.overage > 0 { return "超出 " + Format.bytes(allowance.overage) }
+        if let allowance, allowance.overage > 0 { return "超出 " + plan.trafficText(allowance.overage) }
         return balanceLabel
     }
 
@@ -78,6 +90,7 @@ extension Server {
 struct HomePlans: View {
     let plans: PlanSummary
     let date: Date
+    let trafficBase: Int
     @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
@@ -89,7 +102,7 @@ struct HomePlans: View {
                 if plans.limited > 0 {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("剩余流量").foregroundStyle(.secondary).font(.subheadline)
-                        Text(plans.remaining.map(Format.bytes) ?? "未知")
+                        Text(plans.remaining.map { Format.bytes($0, base: trafficBase) } ?? "未知")
                             .font(.system(.title3, design: .rounded, weight: .bold)).monospacedDigit()
                         Text(plans.measured == plans.limited ? "\(plans.limited) 台有限额" : "已统计 \(plans.measured)/\(plans.limited) 台")
                             .foregroundStyle(.secondary).font(.footnote)
@@ -130,7 +143,7 @@ struct HomePlans: View {
                     Text("余量最少").foregroundStyle(.secondary)
                     Text(server.name).fontWeight(.medium)
                     if !stacked { Spacer(minLength: 0) }
-                    Text(Format.bytes(allowance.remaining)).fontWeight(.semibold)
+                    Text(server.plan.trafficText(allowance.remaining)).fontWeight(.semibold)
                         .foregroundStyle(server.balanceTint)
                 }
                 .font(.footnote)

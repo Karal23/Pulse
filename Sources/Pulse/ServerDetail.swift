@@ -4,7 +4,6 @@ import PulseCore
 
 struct ServerDetail: View {
     let id: String
-    let panel: Panel
     let focus: LineDestination?
     let rises: [Probe: LineSurvey.Line]
     @Environment(Monitor.self) private var monitor
@@ -16,9 +15,8 @@ struct ServerDetail: View {
     @State private var requestID = UUID()
     @State private var forceRequest = false
 
-    init(id: String, panel: Panel, rises: [LineSurvey.Line], focus: LineDestination? = nil) {
+    init(id: String, rises: [LineSurvey.Line], focus: LineDestination? = nil) {
         self.id = id
-        self.panel = panel
         self.rises = Dictionary(uniqueKeysWithValues: rises.filter { $0.server.id == id }.map { ($0.probe, $0) })
         self.focus = focus
         if let start = focus?.interval?.start {
@@ -33,10 +31,10 @@ struct ServerDetail: View {
             // Change the samples, time scale and label together when the request finishes.
             let displayed = history?.period ?? period
             let window = HistoryWindow(history: history?.samples ?? [], server: server, period: displayed,
-                                       fetched: history?.fetched ?? .now)
+                                       fetched: history?.fetched ?? .now, probeSummary: history?.probeSummary)
             MachineSnapshot(dashboard: dashboard, server: server, live: window, focus: focus, rises: rises,
                            period: displayed, requestedPeriod: $period,
-                           privateAccess: panel.account != nil || !panel.password.isEmpty, loaded: history != nil,
+                           privateAccess: allowsWeek(server), loaded: history != nil,
                            issue: historyError?.localizedDescription, retry: reload)
                 .refreshable {
                     reload()
@@ -78,23 +76,35 @@ struct ServerDetail: View {
         requestID = UUID()
     }
 
+    private func allowsWeek(_ server: Server) -> Bool {
+        switch server.backend {
+        case .monitor: (server.historyDays ?? 0) >= 7
+        case .komari: true
+        case .cf:
+            if let site = monitor.context(for: server)?.panel { site.account != nil || !site.password.isEmpty }
+            else { false }
+        }
+    }
+
     private func loadHistory() async {
-        guard let store = monitor.history, monitor.panel == panel else { return }
+        guard let server = monitor.dashboard?.server(id: id), let target = monitor.context(for: server) else { return }
         let requested = period
         let force = forceRequest
         forceRequest = false
         historyError = nil
         do {
-            let series = try await store.load(id: id, period: requested, force: force)
+            let series = try await target.store.load(id: target.id, period: requested, force: force,
+                                                     capacities: server.metrics)
             guard !Task.isCancelled, requested == period else { return }
             history = series
+            monitor.recordLines(series, for: server)
         } catch is CancellationError {
             return
         } catch {
             guard !Task.isCancelled, requested == period else { return }
             let failure = error as? PanelError ?? .network
-            if panel.account != nil, failure == .access {
-                monitor.signOut(from: panel, expired: true)
+            if target.panel.account != nil, failure == .access {
+                monitor.signOut(from: target.panel, expired: true)
                 return
             }
             if history?.period != requested || failure.deniesAccess {
@@ -550,6 +560,10 @@ private struct MachineSnapshot: View {
 
     // MARK: Lines
 
+    private var lossHeading: String {
+        server.backend == .monitor && cursor == nil ? "区间丢包率" : "丢包率"
+    }
+
     private var lines: some View {
         let traces = probeOrder.enumerated().map { index, probe in
             SharedPlot.Series(index: index, values: window.trends[.ping(probe)], loss: window.trends[.loss(probe)])
@@ -570,7 +584,8 @@ private struct MachineSnapshot: View {
                 Spacer()
                 if !stacked {
                     Text("延迟").frame(width: 92, alignment: .trailing)
-                    Text("丢包率").frame(width: 66, alignment: .trailing)
+                    Text(lossHeading).lineLimit(1).minimumScaleFactor(0.8)
+                        .frame(width: 66, alignment: .trailing)
                 }
             }
             .font(.footnote.weight(.medium)).foregroundStyle(.secondary)
@@ -608,14 +623,14 @@ private struct MachineSnapshot: View {
     private func route(_ probe: Probe, index: Int) -> some View {
         let ping = Metric.ping(probe)
         let loss = Metric.loss(probe)
-        let name = dashboard.name(for: probe)
+        let name = server.name(for: probe, on: dashboard)
         let open = activeProbe == probe
         let elevated = cursor == nil && rises[probe] != nil
         let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5))
                              : AnyLayout(HStackLayout(spacing: 4))
         let delayText = reading(ping)
         let lossText = reading(loss)
-        let note = [elevated ? "延迟升高" : nil, "延迟 " + delayText, "丢包率 " + lossText]
+        let note = [elevated ? "延迟升高" : nil, "延迟 " + delayText, lossHeading + " " + lossText]
             .compactMap { $0 }.joined(separator: "，")
         let label = layout {
             HStack(spacing: 7) {
@@ -634,7 +649,7 @@ private struct MachineSnapshot: View {
             .foregroundStyle(fullLoss(ping) ? Color.alertRed : elevated ? Color.amber : Color.primary)
             .frame(width: stacked ? nil : 92, alignment: .trailing)
             HStack(spacing: 3) {
-                if stacked { Text("丢包率") }
+                if stacked { Text(lossHeading) }
                 Text(lossText)
             }
             .foregroundStyle(fullLoss(loss) ? Color.alertRed : loss.needsAttention(active.value(loss)) ? Color.amber : Color.secondary)
@@ -691,7 +706,7 @@ private struct MachineSnapshot: View {
                                     .frame(minHeight: 44).contentShape(.rect)
                             }
                             .accessibilityLabel(name + "峰值 " + Format.metric(item, peak.value))
-                            .accessibilityIdentifier("peak-" + item.title(in: dashboard))
+                            .accessibilityIdentifier("peak-" + item.title(in: dashboard, for: server))
                         } else {
                             Text("\(trend.points.count) 次采样").foregroundStyle(.secondary)
                         }

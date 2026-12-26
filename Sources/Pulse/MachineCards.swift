@@ -66,11 +66,15 @@ struct MachinePlan: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.dynamicTypeSize) private var type
     private var plan: ServicePlan { server.plan }
-    private var rx: String? { server.metrics[.net_rx_monthly].map(Format.bytes) }
-    private var tx: String? { server.metrics[.net_tx_monthly].map(Format.bytes) }
+    private var rx: String? { server.metrics[.net_rx_monthly].map(plan.trafficText) }
+    private var tx: String? { server.metrics[.net_tx_monthly].map(plan.trafficText) }
+    private var period: String { server.backend == .cf ? "本月" : "本期" }
     private var hasUsage: Bool { plan.showsTraffic && (rx != nil || tx != nil || plan.limit != nil) }
     private var hasTerms: Bool { plan.expiry != nil || plan.cost != nil }
-    private var hasMore: Bool { plan.limit != nil || plan.cost != nil || (hasTerms && plan.renews != nil) }
+    private var hasMore: Bool {
+        plan.limit != nil || plan.cost != nil || (hasTerms && plan.renews != nil) ||
+            (hasUsage && server.trafficCycle != nil)
+    }
 
     var body: some View {
         if hasUsage || hasTerms {
@@ -95,7 +99,7 @@ struct MachinePlan: View {
                 } else if hasTerms {
                     MachineHeader("流量与续费", symbol: "calendar", id: "planHeader")
                 } else {
-                    MachineHeader("本月流量", symbol: "arrow.up.arrow.down", id: "monthlyHeader")
+                    MachineHeader(period + "流量", symbol: "arrow.up.arrow.down", id: "monthlyHeader")
                 }
                 if let limit = plan.limit {
                     let usage = server.allowance
@@ -105,14 +109,14 @@ struct MachinePlan: View {
                         Text(server.balanceLabel).foregroundStyle(server.balanceTint)
                             .font(.system(.title3, design: .rounded, weight: .bold))
                         if type < .xxLarge { Spacer(minLength: 0) }
-                        Text("共 " + Format.bytes(limit)).font(.subheadline).foregroundStyle(.secondary)
+                        Text("共 " + plan.trafficText(limit)).font(.subheadline).foregroundStyle(.secondary)
                     }
                     .monospacedDigit().accessibilityElement(children: .combine)
                     .accessibilityIdentifier("balance")
                     if let usage {
                         Meter(percent: usage.percent, height: 8)
                         HStack {
-                            Text("已用 " + Format.bytes(usage.used))
+                            Text("已用 " + plan.trafficText(usage.used))
                             Spacer(minLength: 4)
                             Text(usage.overage > 0 ? server.quotaLabel : Format.percent(usage.percent, digits: 1))
                                 .foregroundStyle(server.balanceTint)
@@ -121,7 +125,7 @@ struct MachinePlan: View {
                     }
                 }
                 if hasUsage {
-                    Pair("本月下载", rx, "本月上传", tx)
+                    Pair(period + "下载", rx, period + "上传", tx)
                 }
                 if plan.expiry != nil {
                     Divider()
@@ -152,6 +156,19 @@ struct MachinePlan: View {
                     LabeledContent("用量提醒", value: alert == 0 ? "未开启" : Format.percent(alert))
                 }
             }
+            if hasUsage, let cycle = server.trafficCycle {
+                let mode = switch cycle.mode {
+                case .agent: "探针累计"
+                case .monthly: "按月重置"
+                case .fixedDays: "固定天数"
+                case .manual: "手动重置"
+                }
+                LabeledContent("流量周期", value: mode + (cycle.calibrated ? " · 已校准" : ""))
+                if cycle.start != nil || cycle.end != nil {
+                    Pair("本期开始", cycle.start?.formatted(date: .numeric, time: .shortened),
+                         "本期结束", cycle.end?.formatted(date: .numeric, time: .shortened))
+                }
+            }
             if let cost = plan.cost {
                 LabeledContent("费用", value: cost)
             }
@@ -178,7 +195,7 @@ struct MachineInformation: View, Equatable {
         let snapshot = sample ?? server.metrics
         kernel = snapshot.kernel ?? server.kernel
         region = sample?.region
-        graphics = snapshot.graphics
+        graphics = snapshot.graphics ?? server.metrics.graphics
         received = snapshot[.net_rx]
         sent = snapshot[.net_tx]
     }
@@ -196,17 +213,21 @@ struct MachineInformation: View, Equatable {
                 Text(server.name).font(.title3.weight(.semibold)).textSelection(.enabled)
                 if !server.subtitle.isEmpty { Text(server.subtitle).foregroundStyle(.secondary) }
                 if let tags = server.tags { Text(tags).foregroundStyle(.secondary) }
+                if let note = server.publicNote { Text(note).foregroundStyle(.secondary).textSelection(.enabled) }
             }
             .font(.subheadline)
             if server.os != nil || server.cpuModel != nil || server.kernel != nil || server.arch != nil {
                 Divider()
                 if let os = server.os { Text(os).font(.body.weight(.medium)) }
                 Pair("架构", server.arch, "内核", kernel)
+                if let kind = server.virtualization {
+                    LabeledContent("虚拟化", value: kind).font(.subheadline)
+                }
                 if let region, region != server.region {
                     LabeledContent("采样地区", value: Locale(identifier: "zh-Hans-CN").localizedString(forRegionCode: region) ?? region)
                         .font(.subheadline)
                 }
-                Pair("处理器", server.cpuModel, "核心数", server.cores.map { Format.decimal($0, digits: 0) + " 核" })
+                Pair("处理器", server.cpuModel, "核心数", coreCount)
             }
             if let boot = server.bootedAt, let last = server.lastUpdated, last >= boot {
                 Divider()
@@ -214,7 +235,24 @@ struct MachineInformation: View, Equatable {
                      "开机时间", boot.formatted(date: .numeric, time: .shortened))
             }
             if server.metrics[.swap_total] == 0 { LabeledContent("交换空间", value: "未启用").font(.subheadline) }
-            if let devices = graphics, !devices.isEmpty {
+            if let devices = server.devices, !devices.isEmpty {
+                Divider()
+                Text("GPU").foregroundStyle(.secondary).font(.footnote)
+                ForEach(devices.indices, id: \.self) { index in
+                    let device = devices[index]
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(device.name).font(.body.weight(.medium))
+                        let values = [
+                            device.utilization.map { "使用率 " + Format.percent($0) },
+                            device.memoryPercent.map { "显存 " + Format.percent($0) },
+                            device.temperature.map { Format.decimal($0) + " ℃" }
+                        ].compactMap { $0 }
+                        if !values.isEmpty {
+                            Text(values.joined(separator: " · ")).font(.subheadline).monospacedDigit()
+                        }
+                    }
+                }
+            } else if let devices = graphics, !devices.isEmpty {
                 Divider()
                 Text("GPU").foregroundStyle(.secondary).font(.footnote)
                 ForEach(devices.indices, id: \.self) { index in
@@ -226,9 +264,17 @@ struct MachineInformation: View, Equatable {
         .metricGroup()
     }
 
+    private var coreCount: String? {
+        guard let count = server.cores else { return nil }
+        if let physical = server.physicalCores, physical < count {
+            return Format.decimal(physical, digits: 0) + " 核 · " + Format.decimal(count, digits: 0) + " 线程"
+        }
+        return Format.decimal(count, digits: 0) + " 核"
+    }
+
     @ViewBuilder private var network: some View {
-        let rx = received.map(Format.bytes)
-        let tx = sent.map(Format.bytes)
+        let rx = received.map(server.plan.trafficText)
+        let tx = sent.map(server.plan.trafficText)
         if server.networkInterface != nil || server.ipv4 != nil || server.ipv6 != nil || rx != nil || tx != nil {
             VStack(alignment: .leading, spacing: 13) {
                 HStack {
@@ -243,6 +289,10 @@ struct MachineInformation: View, Equatable {
                         if let v4 = server.ipv4 { address("IPv4", enabled: v4) }
                         if let v6 = server.ipv6 { address("IPv6", enabled: v6) }
                     }
+                }
+                if server.todayReceived != nil || server.todaySent != nil {
+                    Pair("今天下载", server.todayReceived.map(server.plan.trafficText),
+                         "今天上传", server.todaySent.map(server.plan.trafficText))
                 }
                 if rx != nil || tx != nil {
                     Divider()

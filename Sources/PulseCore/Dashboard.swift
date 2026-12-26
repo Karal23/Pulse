@@ -1,9 +1,24 @@
 import Foundation
 
 package struct Server: Decodable, Identifiable, Equatable, Sendable {
-    package let id: String
+    package fileprivate(set) var id: String
     package let name: String
-    package let group: String?
+    package fileprivate(set) var group: String?
+    package fileprivate(set) var source: URL?
+    package fileprivate(set) var sourceID: String?
+    package fileprivate(set) var sourceGroup: String?
+    package private(set) var backend: PanelKind = .cf
+    package private(set) var publicNote: String?
+    package private(set) var virtualization: String?
+    package private(set) var isHidden: Bool?
+    package private(set) var historyDays: Int?
+    package private(set) var todayReceived: Double?
+    package private(set) var todaySent: Double?
+    package private(set) var physicalCores: Double?
+    package private(set) var devices: [GPUDevice]?
+    package private(set) var trafficCycle: TrafficCycle?
+    private var reportedOnline: Bool?
+    private var labels: [Probe: String]?
     package let region: String?
     package let os: String?
     package let arch: String?
@@ -21,11 +36,52 @@ package struct Server: Decodable, Identifiable, Equatable, Sendable {
     package let socketInterval: Double?
     package fileprivate(set) var plan: ServicePlan
     package var cores: Double? { metrics[.cpu_cores] }
-    package let bootedAt: Date?
-    package let latency: [LatencyPoint]
-    package let packetLoss: [LossPoint]
+    package private(set) var bootedAt: Date?
+    package private(set) var latency: [LatencyPoint]
+    package private(set) var packetLoss: [LossPoint]
     package private(set) var lastUpdated: Date?
     package private(set) var metrics: Measurements
+
+    init(backend: PanelKind, id: String, name: String, group: String?, region: String?,
+         os: String?, arch: String?, cpu: String?, version: String?, kernel: String?, tags: String?,
+         virtualization: String?, publicNote: String?, hidden: Bool?, plan: ServicePlan,
+         metrics: Measurements, online: Bool, lastUpdated: Date?, uptime: Double?,
+         interface: String? = nil, interval: Double? = nil, historyDays: Int? = nil,
+         todayReceived: Double? = nil, todaySent: Double? = nil, physicalCores: Double? = nil) {
+        self.backend = backend
+        self.id = id
+        self.name = name.isEmpty ? id : name
+        self.group = group?.nonEmpty
+        self.region = region?.nonEmpty?.uppercased()
+        self.os = os?.nonEmpty
+        self.arch = arch?.nonEmpty
+        self.cpuModel = cpu?.nonEmpty
+        self.agentVersion = version?.nonEmpty
+        self.kernel = kernel?.nonEmpty
+        self.tags = tags?.nonEmpty
+        self.virtualization = virtualization?.nonEmpty
+        self.publicNote = publicNote?.nonEmpty
+        self.isHidden = hidden
+        self.plan = plan
+        self.metrics = metrics
+        self.reportedOnline = online
+        self.lastUpdated = lastUpdated
+        self.historyDays = historyDays
+        self.todayReceived = todayReceived
+        self.todaySent = todaySent
+        self.physicalCores = physicalCores.flatMap { $0 > 0 ? $0 : nil }
+        self.networkInterface = interface?.nonEmpty
+        self.reportInterval = interval
+        ipv4 = nil
+        ipv6 = nil
+        connectionMode = nil
+        pingMode = nil
+        collectionInterval = nil
+        socketInterval = nil
+        latency = []
+        packetLoss = []
+        if let uptime, uptime > 0 { bootedAt = lastUpdated?.addingTimeInterval(-uptime) }
+    }
 
     package init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: Key.self)
@@ -59,8 +115,46 @@ package struct Server: Decodable, Identifiable, Equatable, Sendable {
     }
 
     package func isOnline(at now: Date) -> Bool {
+        if let reportedOnline { return reportedOnline }
         guard let lastUpdated else { return false }
         return now.timeIntervalSince(lastUpdated) < 300
+    }
+
+    func withRetention(_ days: Int?) -> Server {
+        var copy = self
+        copy.historyDays = days
+        return copy
+    }
+
+    package func name(for probe: Probe, on dashboard: Dashboard) -> String {
+        labels?[probe] ?? dashboard.name(for: probe)
+    }
+
+    fileprivate mutating func locate(in panel: Panel, index: Int, title: String, names: [Probe: String]) {
+        source = panel.url
+        sourceID = id
+        id = "\(index):" + id
+        sourceGroup = group
+        group = title
+        labels = names
+    }
+
+    mutating func updateStatus(_ status: KomariStatus?) {
+        reportedOnline = status?.online ?? false
+        guard let status, let date = status.date, lastUpdated.map({ $0 <= date }) ?? true else { return }
+        lastUpdated = date
+        devices = status.devices
+        trafficCycle = status.cycle
+        var next = status.readings(cores: cores, graphics: metrics.graphics)
+        next.useCapacities(from: metrics)
+        metrics = next
+        if let uptime = status.uptime, uptime > 0 { bootedAt = date.addingTimeInterval(-uptime) }
+    }
+
+    mutating func applyLines(_ lines: ProbeHistory) {
+        latency = lines.latency
+        packetLoss = lines.loss
+        if backend == .monitor { metrics.replaceProbes(lines.latest) }
     }
 
     mutating func apply(_ sample: Sample) {
@@ -71,15 +165,27 @@ package struct Server: Decodable, Identifiable, Equatable, Sendable {
 
     mutating func keepNewerReadings(from previous: Server) {
         if let time = previous.lastUpdated, lastUpdated.map({ $0 < time }) ?? true {
-            metrics.keepNewerReadings(from: previous.metrics)
+            if backend == .cf { metrics.keepNewerReadings(from: previous.metrics) }
+            else if reportedOnline == true {
+                metrics = previous.metrics
+                bootedAt = previous.bootedAt
+                devices = previous.devices
+                trafficCycle = previous.trafficCycle
+            } else { return }
             lastUpdated = time
         }
     }
 }
 
+extension String {
+    var nonEmpty: String? { isEmpty ? nil : self }
+}
+
 package struct LatencyPoint: Decodable, Equatable, Sendable {
     package let date: Date
     package let values: [Probe: Double]
+
+    init(date: Date, values: [Probe: Double]) { self.date = date; self.values = values }
 
     package init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: Key.self)
@@ -98,6 +204,8 @@ package struct LatencyPoint: Decodable, Equatable, Sendable {
 package struct LossPoint: Decodable, Equatable, Sendable {
     package let date: Date
     package let values: [Probe: Double]
+
+    init(date: Date, values: [Probe: Double]) { self.date = date; self.values = values }
 
     package init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: Key.self)
@@ -125,9 +233,8 @@ package struct Dashboard: Decodable, Sendable {
 
     private enum CodingKeys: CodingKey { case servers, latestReportUpdates, sysConfig }
 
-    package init(from decoder: Decoder) throws {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
-        let hosts = try fields.decode([Server].self, forKey: .servers)
+    init(servers hosts: [Server], window: ProbeWindow = ProbeWindow(hours: 1, points: 60),
+         names: [Probe: String] = [:]) throws {
         var positions: [String: Int] = [:]
         for (index, host) in hosts.enumerated() {
             guard positions.updateValue(index, forKey: host.id) == nil else { throw PanelError.invalidData }
@@ -135,16 +242,59 @@ package struct Dashboard: Decodable, Sendable {
         self.positions = positions
         servers = hosts
         groups = Set(hosts.map(\.groupKey)).sorted()
+        self.window = window
+        probeNames = names
+    }
+
+    package init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        var hosts = try fields.decode([Server].self, forKey: .servers)
         let config = try? fields.nestedContainer(keyedBy: Key.self, forKey: .sysConfig)
         if let config {
-            for index in servers.indices { servers[index].plan.applyVisibility(config) }
+            for index in hosts.indices { hosts[index].plan.applyVisibility(config) }
         }
-        window = (try? config?.decode(ProbeWindow.self, forKey: Key("latency_window"))) ?? ProbeWindow()
-        probeNames = Dictionary(uniqueKeysWithValues: Probe.allCases.map {
+        let window = (try? config?.decode(ProbeWindow.self, forKey: Key("latency_window"))) ?? ProbeWindow()
+        let names = Dictionary(uniqueKeysWithValues: Probe.allCases.map {
             ($0, config?.string($0.nameKey) ?? $0.defaultName)
         })
+        try self.init(servers: hosts, window: window, names: names)
         if let reports = try fields.decodeIfPresent([Report].self, forKey: .latestReportUpdates) {
             apply(reports)
+        }
+    }
+
+    package static func combined(_ panels: [Panel], dashboards: [URL: Dashboard]) throws -> Dashboard {
+        var hosts: [Server] = []
+        let counts = Dictionary(grouping: panels, by: \.title)
+        // A repeated alias falls back to its address. Reserve all addresses
+        // so another alias cannot merge two scopes, even during a partial load.
+        let addresses = Set(panels.map(\.addressLabel))
+        for (index, panel) in panels.enumerated() {
+            guard let dashboard = dashboards[panel.url] else { continue }
+            let title = counts[panel.title]?.count == 1 && !addresses.contains(panel.title)
+                ? panel.title : panel.addressLabel
+            for var host in dashboard.servers {
+                host.locate(in: panel, index: index, title: title, names: dashboard.probeNames)
+                hosts.append(host)
+            }
+        }
+        return try Dashboard(servers: hosts)
+    }
+
+    package mutating func applyLines(_ lines: ProbeHistory, id: String) {
+        guard let index = positions[id] else { return }
+        servers[index].applyLines(lines)
+    }
+
+    package mutating func clearLines(id: String) {
+        guard let index = positions[id], servers[index].backend != .cf else { return }
+        servers[index].applyLines(ProbeHistory(buckets: [:], totalLoss: [:]))
+    }
+
+    mutating func applyKomari(_ statuses: [String: KomariStatus]) {
+        for index in servers.indices {
+            let id = servers[index].id
+            servers[index].updateStatus(statuses[id])
         }
     }
 
@@ -198,5 +348,21 @@ package struct DashboardSnapshot: Sendable {
         let previous = cluster
         cluster = Cluster(dashboard, at: date, group: previous.group)
         survey.update(from: previous, to: cluster, dashboard: dashboard, changed: Set(reports.map(\.serverId)))
+    }
+
+    // Snapshot feeds replace the live values, but the historical buckets
+    // remain identical until a REST refresh, assignment change or eviction.
+    package mutating func updateLive(_ data: Dashboard, at date: Date) {
+        let previous = cluster
+        dashboard = data
+        cluster = Cluster(data, at: date, group: previous.group)
+        guard previous.members.count == cluster.members.count,
+              zip(previous.members, cluster.members).allSatisfy({ old, new in
+                  old.id == new.id && old.latency.count == new.latency.count && old.packetLoss.count == new.packetLoss.count
+              }) else {
+            survey = LineSurvey(cluster: cluster, window: data.window)
+            return
+        }
+        survey.update(from: previous, to: cluster, dashboard: dashboard, changed: Set(cluster.members.map(\.id)))
     }
 }

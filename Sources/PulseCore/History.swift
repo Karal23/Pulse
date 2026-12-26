@@ -34,7 +34,7 @@ package struct Trend: Equatable, Sendable {
 
     package let points: [Point]
     package let mean: Double?
-    package let peak: Point?
+    package private(set) var peak: Point?
     package struct Distribution: Equatable, Sendable {
         package let median: Double
         package let p95: Double
@@ -43,6 +43,21 @@ package struct Trend: Equatable, Sendable {
 
     package init(samples: [Sample], metric: Metric, liveDate: Date? = nil, maximumGap: TimeInterval? = nil) {
         self.init(readings: samples.map { ($0.date, $0.metrics.value(metric)) }, liveDate: liveDate, maximumGap: maximumGap)
+        // Monitor Hub's charts use bucket averages, but the peak readout can
+        // use the actual maximum reported for that bucket.
+        let high: Measurements.Field? = switch metric {
+        case .cpu: .cpu_peak
+        case .download: .download_peak
+        case .upload: .upload_peak
+        default: nil
+        }
+        if let high {
+            for sample in samples {
+                if let value = sample.metrics[high], value > (peak?.value ?? 0) {
+                    peak = Point(date: sample.date, value: value, segment: 0)
+                }
+            }
+        }
         if case .ping = metric, points.count >= 100 {
             let values = points.map(\.value).sorted()
             let n = values.count
@@ -139,7 +154,7 @@ package struct HistoryWindow: Sendable {
     package let latest: Measurements
     package let latestDate: Date?
 
-    package init(history: [Sample], server: Server, period: Period, fetched: Date) {
+    package init(history: [Sample], server: Server, period: Period, fetched: Date, probeSummary: Measurements? = nil) {
         let end = max(fetched, history.last?.date ?? fetched, server.lastUpdated ?? fetched)
         let range = end.addingTimeInterval(-period.seconds)...end
         var rows = history.filter { range.contains($0.date) }
@@ -147,9 +162,13 @@ package struct HistoryWindow: Sendable {
         var liveDate: Date?
         if let last = rows.last, let date = server.lastUpdated, date >= last.date {
             var metrics = server.metrics
+            // The hub has no instantaneous probe reading. The loss value
+            // attached to its live server is an hour summary, not a bucket.
+            if server.backend == .monitor { metrics.replaceProbes([:]) }
             if date == last.date {
-                metrics = rows.removeLast().metrics
-                metrics.merge(server.metrics)
+                var recorded = rows.removeLast().metrics
+                recorded.merge(metrics)
+                metrics = recorded
             } else {
                 // An instantaneous report isn't another interval average.
                 // Keep it as a dot instead of a spurious near-vertical spike.
@@ -161,11 +180,13 @@ package struct HistoryWindow: Sendable {
         samples = rows
         // The history request can finish with a newer observation than the
         // dashboard. Its last row supplies both the readout and end marker.
-        latest = rows.last?.metrics ?? server.metrics
+        let last = rows.last?.metrics ?? server.metrics
+        let probesNow = probeSummary ?? server.metrics
+        latest = server.backend == .cf ? last : last.withLatestProbes(from: probesNow)
         latestDate = rows.last?.date ?? server.lastUpdated
-        var available = Set(server.metrics.activeProbes)
+        var available = Set(probesNow.activeProbes)
         for row in rows { available.formUnion(row.metrics.activeProbes) }
-        let probes = Probe.allCases.filter(available.contains)
+        let probes = available.sorted()
         self.probes = probes
         let metrics = Metric.resources + [.upload, .download]
             + probes.flatMap { [Metric.ping($0), .loss($0)] }

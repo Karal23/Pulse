@@ -66,7 +66,7 @@ enum AdminPreview {
                 return (200, ["authorization": signed && host != "expire.test"])
             }
             if url.path.hasSuffix("/admin/api") {
-                guard request.httpMethod == "POST", let data = Self.body(request),
+                guard request.httpMethod == "POST", let data = PreviewProtocol.body(request),
                       let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                       let action = body["action"] as? String else { return (400, ["error":"badRequest"]) }
                 if action == "login" {
@@ -96,19 +96,6 @@ enum AdminPreview {
                   let stamp = server["last_updated"] as? Double else { return (200, [Int]()) }
             return (200, PreviewProtocol.history(Date.now.timeIntervalSince1970, hours: hours,
                                                   latest: server, end: stamp / 1000))
-        }
-
-        private static func body(_ request: URLRequest) -> Data? {
-            if let data = request.httpBody { return data }
-            guard let stream = request.httpBodyStream else { return nil }
-            stream.open()
-            defer { stream.close() }
-            var bytes = [UInt8](repeating: 0, count: 4096), result = Data()
-            while true {
-                let count = stream.read(&bytes, maxLength: bytes.count)
-                if count <= 0 { return result }
-                result.append(contentsOf: bytes.prefix(count))
-            }
         }
 
         private mutating func manage(_ action: String, _ body: [String: Any]) -> (Int, Any) {

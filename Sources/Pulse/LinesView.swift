@@ -13,6 +13,7 @@ struct LinesView: View {
     let cluster: Cluster
     let dashboard: Dashboard
     let survey: LineSurvey
+    let active: Bool
     @Binding var path: NavigationPath
     @Environment(Monitor.self) private var monitor
     @Environment(\.dynamicTypeSize) private var type
@@ -21,6 +22,9 @@ struct LinesView: View {
     @State private var showInfo = false
     @State private var search = ""
     @State private var order = [String: Int]()
+    @State private var loadingLines = false
+    @State private var failedLines = 0
+    @Environment(\.scenePhase) private var scenePhase
 
     private struct Selection {
         let survey: LineSurvey
@@ -43,7 +47,17 @@ struct LinesView: View {
         let groups = Dictionary(grouping: visible.lines) { $0.server.id }
         return List {
             if monitor.problem != nil { SyncNotice().listRowBackground(Color.clear) }
-            if snapshot.lines.isEmpty {
+            if failedLines > 0 {
+                Button("\(failedLines) 台线路读取失败，轻点重试", systemImage: "arrow.clockwise") {
+                    Task { failedLines = await monitor.loadLines(force: true) }
+                }
+                .foregroundStyle(Color.amber)
+                .listRowBackground(Color.clear)
+            }
+            if loadingLines && snapshot.lines.isEmpty {
+                ProgressView("正在读取线路…").frame(maxWidth: .infinity)
+                    .listRowBackground(Color.clear)
+            } else if snapshot.lines.isEmpty {
                 ContentUnavailableView("暂无线路读数", systemImage: "waveform.path.ecg",
                     description: Text(cluster.online.isEmpty ? "当前没有在线节点。" : "没有可用的延迟或丢包读数。"))
                     .listRowBackground(Color.clear)
@@ -72,7 +86,7 @@ struct LinesView: View {
         .scrollContentBackground(.hidden)
         .background(Color.page)
         .navigationTitle("线路")
-        .navigationSubtitle("\(rows.count) 台服务器")
+        .navigationSubtitle(monitor.scopeSubtitle(fallback: "\(rows.count) 台服务器"))
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $search, prompt: "搜索服务器、地区或分组")
         .searchToolbarBehavior(.minimize)
@@ -96,8 +110,24 @@ struct LinesView: View {
         .refreshable {
             selection = nil
             await monitor.refresh()
+            failedLines = await monitor.loadLines(force: true)
             if let latest = monitor.snapshot {
                 capture(latest.cluster, latest.survey)
+            }
+        }
+        .task(id: active && scenePhase == .active ? cluster.members.filter { $0.backend != .cf }.map(\.id) : []) {
+            guard active, scenePhase == .active, cluster.members.contains(where: { $0.backend != .cf }) else {
+                loadingLines = false
+                failedLines = 0
+                return
+            }
+            while !Task.isCancelled {
+                loadingLines = true
+                let errors = await monitor.loadLines()
+                guard !Task.isCancelled else { return }
+                failedLines = errors
+                loadingLines = false
+                do { try await Task.sleep(for: .seconds(65)) } catch { return }
             }
         }
         .onAppear {
@@ -221,7 +251,7 @@ private struct ServerLines: View {
         VStack(alignment: .leading, spacing: 0) {
             Button { path.append(server.id) } label: {
                 HStack(spacing: 5) {
-                    Text(server.name).font(.headline).foregroundStyle(Color.primary).lineLimit(stacked ? nil : 2).truncationMode(.middle)
+                    ScopedServerName(server: server).font(.headline).foregroundStyle(Color.primary).lineLimit(stacked ? nil : 2).truncationMode(.middle)
                     Spacer(minLength: 0)
                     if !online {
                         Text("离线").foregroundStyle(Color.alertRed)
@@ -257,7 +287,7 @@ private struct ServerLines: View {
                      scale: ClosedRange<Double>) -> some View {
         let lost = (reading.loss ?? 0) >= 100
         let rise = line.isElevated(reading)
-        let name = dashboard.name(for: line.probe)
+        let name = server.name(for: line.probe, on: dashboard)
         let ping = lost ? "全丢包" : Format.metric(.ping(line.probe), reading.ping)
         let loss = Format.percent(reading.loss, digits: 1)
         let historical = !line.active && selected == nil

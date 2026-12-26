@@ -4,24 +4,53 @@ import PulseCore
 
 struct LoginView: View {
     let panel: Panel
+    var replacing: URL?
     @Environment(Monitor.self) private var monitor
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var password = ""
+    @State private var code = ""
+    @State private var apiKey = false
     @State private var submitting = false
     @State private var issue: String?
-    private enum Field { case name, password }
+    private enum Field { case name, password, code }
     @FocusState private var focus: Field?
 
+    private var needsAccount: Bool { panel.backend != .monitor && !apiKey }
+
     private var ready: Bool {
-        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !password.isEmpty && !submitting
+        (!needsAccount || !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) && !password.isEmpty && !submitting
+    }
+
+    private var hint: String {
+        switch panel.backend {
+        case .cf: "登录后可查看隐藏服务器、7 天历史并管理面板。"
+        case .komari: apiKey ? "使用系统 API Key 读取监控数据。管理节点请用账号登录。" : "如已开启两步验证，可输入验证码或恢复码。"
+        case .monitor: "使用极简探针的应急密码登录。密码只用于换取本机会话。"
+        }
     }
 
     var body: some View {
         NavigationStack {
             Form {
+                if panel.backend == .komari {
+                    Picker("登录方式", selection: $apiKey) {
+                        Text("账号密码").tag(false)
+                        Text("API Key").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .listRowBackground(Color.clear)
+                    .disabled(submitting)
+                    .onChange(of: apiKey) {
+                        password = ""
+                        code = ""
+                        issue = nil
+                        focus = apiKey ? .password : .name
+                    }
+                }
                 Section {
-                    TextField("管理员账号", text: $name)
+                    if needsAccount {
+                        TextField("管理员账号", text: $name)
                         .textContentType(.username)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -29,14 +58,25 @@ struct LoginView: View {
                         .submitLabel(.next)
                         .onSubmit { focus = .password }
                         .accessibilityIdentifier("loginName")
-                    SecureField("管理员密码", text: $password)
-                        .textContentType(.password)
+                    }
+                    SecureField(apiKey ? "API Key" : (panel.backend == .monitor ? "应急密码" : "管理员密码"), text: $password)
+                        .textContentType(apiKey ? nil : .password)
                         .focused($focus, equals: .password)
                         .submitLabel(.go)
                         .onSubmit(login)
                         .accessibilityIdentifier("loginPassword")
+                    if panel.backend == .komari && !apiKey {
+                        TextField("两步验证码（可选）", text: $code)
+                            .textContentType(.oneTimeCode)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .focused($focus, equals: .code)
+                            .submitLabel(.go)
+                            .onSubmit(login)
+                            .accessibilityIdentifier("loginCode")
+                    }
                 } header: {
-                    Label(panel.title, systemImage: "lock.fill")
+                    Label(panel.backend.title + " · " + panel.addressLabel, systemImage: "lock.fill")
                         .textCase(nil)
                         .font(.subheadline.weight(.medium))
                 } footer: {
@@ -44,7 +84,7 @@ struct LoginView: View {
                         Text(issue).foregroundStyle(Color.alertRed)
                             .accessibilityIdentifier("loginError")
                     } else {
-                        Text("登录后可查看隐藏服务器、7 天历史并管理面板。")
+                        Text(hint)
                     }
                 }
                 .disabled(submitting)
@@ -76,17 +116,19 @@ struct LoginView: View {
                         .accessibilityIdentifier("cancelLogin")
                 }
             }
-            .onAppear { focus = .name }
+            .onAppear { focus = needsAccount ? .name : .password }
             .onChange(of: name) { issue = nil }
             .onChange(of: password) { issue = nil }
+            .onChange(of: code) { issue = nil }
             .task(id: submitting) {
                 guard submitting else { return }
                 do {
-                    let connected = try await AdminClient.login(client: monitor.client, panel: panel,
-                                                                username: name, password: password)
+                    let connected = try await monitor.client.login(panel, username: name, password: password,
+                                                                   code: code, apiKey: apiKey)
                     try Task.checkCancellation()
-                    try await monitor.connect(connected)
+                    try await monitor.connect(connected, replacing: replacing)
                     password = ""
+                    code = ""
                 } catch {
                     guard !Task.isCancelled else { return }
                     issue = AdminError.message(error)

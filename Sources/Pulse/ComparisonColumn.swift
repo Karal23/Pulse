@@ -3,11 +3,12 @@ import SwiftUI
 import PulseCore
 
 extension Cluster {
-    // CFSM applies its visibility switches to the entire panel.
+    var trafficPeriod: String { members.contains { $0.backend != .cf } ? "本期" : "本月" }
+
+    // Within a combined view one source can hide fields another shares.
     var planColumns: [ComparisonColumn] {
-        guard let plan = members.first?.plan else { return [] }
-        var columns: [ComparisonColumn] = plan.showsTraffic ? [.used, .balance] : []
-        if plan.showsExpiry { columns.append(.expiry) }
+        var columns: [ComparisonColumn] = members.contains(where: \.plan.showsTraffic) ? [.used, .balance] : []
+        if members.contains(where: \.plan.showsExpiry) { columns.append(.expiry) }
         return columns
     }
 
@@ -98,7 +99,7 @@ enum ComparisonColumn: Hashable {
         case .metric(let key):
             return server.isOnline(at: date) ? server.metrics.value(key) : nil
         case .balance: return server.allowance?.remaining
-        case .used: return server.plan.showsTraffic ? server.plan.method.counted(server.metrics) : nil
+        case .used: return server.plan.counted(server.metrics)
         case .expiry: return server.plan.expiry?.timeIntervalSinceReferenceDate
         case .incoming: return server.metrics[.net_rx]
         case .outgoing: return server.metrics[.net_tx]
@@ -121,7 +122,7 @@ enum ComparisonColumn: Hashable {
         case .metric(let key): return Format.metric(key, value)
         case .uptime:
             return value < 86400 ? "\(Int(value / 3600)) 小时" : "\(Int(value / 86400)) 天"
-        default: return Format.bytes(value)
+        default: return server.plan.trafficText(value)
         }
     }
 }
@@ -134,7 +135,7 @@ struct PlanComparisonRow: View {
     var body: some View {
         HStack(spacing: ComparisonSection.plans.columnSpacing) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(server.name).font(.subheadline.weight(.semibold))
+                ScopedServerName(server: server).font(.subheadline.weight(.semibold))
                     .lineLimit(2).truncationMode(.middle)
                 if server.plan.showsExpiry {
                     Text(server.plan.countdown(at: date))

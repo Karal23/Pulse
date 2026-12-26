@@ -15,7 +15,11 @@ struct NodeDirectory: View {
     @Environment(Monitor.self) private var monitor
     @Environment(\.dynamicTypeSize) private var type
     @Environment(\.accessibilityReduceMotion) private var reduced
-    @AppStorage("fullReadings") private var fullReadings = false
+    @AppStorage("fullReadings") private var defaultReadings = false
+    @AppStorage("combinedReadings") private var combinedReadings = false
+    private var fullReadings: Bool {
+        monitor.combined ? combinedReadings : monitor.library.active?.fullReadings ?? defaultReadings
+    }
     @State private var filter = NodeFilter.all
     @State private var search = ""
     @State private var expanded: Set<ComparisonSection> = []
@@ -133,7 +137,7 @@ struct NodeDirectory: View {
             }
         }
         .navigationTitle("对比")
-        .navigationSubtitle("\(rows.count) 台服务器")
+        .navigationSubtitle(monitor.scopeSubtitle(fallback: "\(rows.count) 台服务器"))
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $search, prompt: "搜索名称、地区或分组")
         .searchToolbarBehavior(.minimize)
@@ -191,9 +195,9 @@ struct NodeDirectory: View {
                                 .font(.footnote.monospacedDigit())
                                 .accessibilityElement(children: .ignore)
                                 .accessibilityLabel("合计下载 " + down + "，上传 " + up)
-                                ComparisonLine(leading: Text(key.rawValue), trailing: totals)
+                                ComparisonLine(leading: Text(title(key)), trailing: totals)
                             } else {
-                                Text(key.rawValue)
+                                Text(title(key))
                             }
                             Spacer(minLength: 0)
                             Image(systemName: expanded.contains(key) ? "minus.circle" : "plus.circle")
@@ -215,6 +219,12 @@ struct NodeDirectory: View {
         }
     }
 
+    private func title(_ section: ComparisonSection) -> String {
+        if section == .plans { return cluster.planHeading }
+        if section == .monthly { return cluster.trafficPeriod + "收发" }
+        return section.rawValue
+    }
+
     private func scroll(_ proxy: ScrollViewProxy, to section: ComparisonSection) {
         if section == .resources { proxy.scrollTo("filters", anchor: .top) }
         else { proxy.scrollTo(section, anchor: .top) }
@@ -228,7 +238,7 @@ struct NodeDirectory: View {
                 Menu {
                     Section("跳到") {
                         ForEach(sections, id: \.self) { section in
-                            Button(section == .plans ? cluster.planHeading : section.rawValue) {
+                            Button(title(section)) {
                                 expanded.insert(section)
                                 withAnimation(animation) { scroll(proxy, to: section) }
                             }
@@ -236,7 +246,10 @@ struct NodeDirectory: View {
                         }
                     }
                     if !stacked {
-                        Toggle("完整读数", isOn: $fullReadings)
+                        Toggle("完整读数", isOn: Binding(get: { fullReadings }, set: { value in
+                            if monitor.combined { combinedReadings = value }
+                            else { monitor.setFullReadings(value) }
+                        }))
                     }
                 } label: { Label("选择指标", systemImage: "list.bullet") }
                 .tint(.primary)
@@ -344,7 +357,7 @@ struct NodeDirectory: View {
         if section == .resources { return 56 }
         if section == .network { return 92 }
         if section == .plans {
-            if column == .expiry { return cluster.members.first?.plan.showsTraffic == true ? 60 : 128 }
+            if column == .expiry { return cluster.planColumns.contains(.used) ? 60 : 128 }
             return 82
         }
         return section.columns.count == 2 ? 102 : 69
@@ -353,7 +366,7 @@ struct NodeDirectory: View {
     private func sum(_ rows: [Server], _ key: ComparisonColumn) -> String {
         let values = rows.compactMap { key.value($0, at: cluster.date) }
         if values.isEmpty { return "—" }
-        return Format.bytes(values.reduce(0, +)) + (values.count < rows.count ? "（部分）" : "")
+        return Format.bytes(values.reduce(0, +), base: cluster.trafficBase) + (values.count < rows.count ? "（部分）" : "")
     }
 
     private func comparison(_ section: ComparisonSection, rows: [Server]) -> some View {
@@ -373,7 +386,7 @@ struct NodeDirectory: View {
                         PlanComparisonRow(server: server, date: cluster.date, width: width(.used, in: .plans))
                     } else {
                         layout {
-                            Text(server.name).font(.subheadline.weight(.semibold)).lineLimit(stacked ? nil : 2)
+                            ScopedServerName(server: server).font(.subheadline.weight(.semibold)).lineLimit(stacked ? nil : 2)
                                 .truncationMode(.middle)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             ForEach(columns.indices, id: \.self) { i in

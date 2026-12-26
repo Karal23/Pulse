@@ -1,15 +1,16 @@
 import Foundation
 
 package enum TrafficMethod: String, Sendable {
-    case total, dl, ul, max
+    case total, dl, ul, max, min
 
     package func counted(_ metrics: Measurements) -> Double? {
         let incoming = metrics[.net_rx_monthly], outgoing = metrics[.net_tx_monthly]
         switch self {
         case .dl: return incoming
         case .ul: return outgoing
-        case .total, .max:
+        case .total, .max, .min:
             guard let incoming, let outgoing else { return nil }
+            if self == .min { return Swift.min(incoming, outgoing) }
             return self == .total ? incoming + outgoing : Swift.max(incoming, outgoing)
         }
     }
@@ -17,6 +18,9 @@ package enum TrafficMethod: String, Sendable {
 
 package struct ServicePlan: Equatable, Sendable {
     package private(set) var expiry: Date?
+    // Keep the provider's actual calendar date for editing. Its countdown
+    // may roll over at a different time of day from the device.
+    package private(set) var configuredExpiry: Date?
     package private(set) var price: String?
     package let currency: String?
     package let cycle: String?
@@ -27,6 +31,13 @@ package struct ServicePlan: Equatable, Sendable {
     package let alertPercent: Double?
     package private(set) var showsTraffic = true
     package private(set) var showsExpiry = true
+    package private(set) var trafficBase = 1024
+    private var billedBytes: Double?
+
+    package func counted(_ metrics: Measurements) -> Double? {
+        guard showsTraffic else { return nil }
+        return billedBytes ?? method.counted(metrics)
+    }
 
     package static let calendar: Calendar = {
         var value = Calendar(identifier: .gregorian)
@@ -35,13 +46,33 @@ package struct ServicePlan: Equatable, Sendable {
     }()
 
     // The panel sends a date with no time zone or time of day.
-    private static func parse(_ string: String) -> Date? {
+    static func parse(_ string: String) -> Date? {
         let parts = string.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "-", omittingEmptySubsequences: false)
         guard parts.map(\.count) == [4, 2, 2], let year = Int(parts[0]), year > 99,
               let month = Int(parts[1]), let day = Int(parts[2]) else { return nil }
         let components = DateComponents(year: year, month: month, day: day)
         guard components.isValidDate(in: calendar) else { return nil }
         return calendar.date(from: components)
+    }
+
+    init(expiry: Date?, price: Double?, currency: String?, cycle: String?, renews: Bool? = nil,
+         limit: Double?, method: TrafficMethod, resetDay: Int? = nil, base: Int? = nil,
+         billed: Double? = nil, configuredExpiry: Date? = nil) {
+        self.expiry = expiry.map(Self.calendar.startOfDay(for:))
+        self.configuredExpiry = configuredExpiry ?? self.expiry
+        if let price, price.isFinite, price > 0 {
+            self.price = price.formatted(.number.locale(Locale(identifier: "en_US_POSIX"))
+                .grouping(.never).precision(.fractionLength(0...6)))
+        }
+        self.currency = currency
+        self.cycle = cycle
+        self.renews = renews
+        self.limit = limit.flatMap { $0 > 0 && $0.isFinite ? $0 : nil }
+        self.method = method
+        self.resetDay = resetDay.flatMap { (1...31).contains($0) ? $0 : nil }
+        self.alertPercent = nil
+        trafficBase = base == 1000 ? 1000 : 1024
+        billedBytes = billed.flatMap { $0 >= 0 && $0.isFinite ? $0 : nil }
     }
 
     init(_ fields: KeyedDecodingContainer<Key>) {
@@ -88,7 +119,7 @@ package struct Allowance: Sendable {
 
 extension Server {
     package var allowance: Allowance? {
-        guard let limit = plan.limit, let used = plan.method.counted(metrics) else { return nil }
+        guard let limit = plan.limit, let used = plan.counted(metrics) else { return nil }
         return Allowance(limit: limit, used: used)
     }
 }

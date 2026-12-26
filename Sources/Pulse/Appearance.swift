@@ -61,7 +61,7 @@ extension Color {
 }
 
 extension Metric {
-    func title(in dashboard: Dashboard) -> String {
+    func title(in dashboard: Dashboard, for server: Server? = nil) -> String {
         switch self {
         case .extra(let reading): reading.title
         case .cpu: "CPU"
@@ -69,8 +69,8 @@ extension Metric {
         case .disk: "磁盘"
         case .download: "下载"
         case .upload: "上传"
-        case .ping(let probe): dashboard.name(for: probe) + "延迟"
-        case .loss(let probe): dashboard.name(for: probe) + "丢包率"
+        case .ping(let probe): (server?.name(for: probe, on: dashboard) ?? dashboard.name(for: probe)) + "延迟"
+        case .loss(let probe): (server?.name(for: probe, on: dashboard) ?? dashboard.name(for: probe)) + "丢包率"
         }
     }
 
@@ -165,17 +165,17 @@ enum Format {
         return (decimal(amount, digits: digits), units[index])
     }
 
-    static func bytes(_ input: Double) -> String {
-        let size = byteParts(input)
+    static func bytes(_ input: Double, base: Int = 1024) -> String {
+        let size = byteParts(input, base: Double(base))
         return size.value + " " + size.unit
     }
 
-    static func byteParts(_ input: Double) -> (value: String, unit: String) {
+    static func byteParts(_ input: Double, base: Double = 1024) -> (value: String, unit: String) {
         var amount = input
         var index = 0
         let units = ["B", "KB", "MB", "GB", "TB", "PB"]
-        while amount >= 1024, index < units.count - 1 {
-            amount /= 1024
+        while amount >= base, index < units.count - 1 {
+            amount /= base
             index += 1
         }
         return (decimal(amount, digits: amount >= 100 ? 0 : 1), units[index])

@@ -21,24 +21,13 @@ private struct PulseRoot: View {
     var body: some View {
         ZStack {
             if let panel = monitor.panel {
-                // A rejected request needs a settings change or an explicit retry.
-                let automaticRefresh = phase == .active && monitor.problem?.deniesAccess != true ? panel : nil
                 Overview(panel: panel)
+                    .background {
+                        ForEach(monitor.library.visible) { entry in
+                            PanelActivity(panel: entry.panel, active: phase == .active)
+                        }
+                    }
                     .id(monitor.sessionID)
-                    .task(id: automaticRefresh) {
-                        if let automaticRefresh { await monitor.watch(automaticRefresh) }
-                    }
-                    .task(id: phase == .active ? panel.account?.expires : nil) {
-                        guard phase == .active, let account = panel.account else { return }
-                        do { try await Task.sleep(for: .seconds(max(0, account.expires.timeIntervalSinceNow))) }
-                        catch { return }
-                        if !Task.isCancelled { monitor.signOut(from: panel, expired: true) }
-                    }
-                    #if !targetEnvironment(simulator) || !DEBUG
-                    .task(id: phase == .active ? monitor.feed : nil) {
-                        if phase == .active, let feed = monitor.feed { await monitor.listen(feed) }
-                    }
-                    #endif
             } else {
                 ConnectionView()
             }
@@ -56,7 +45,7 @@ private struct PulseRoot: View {
         )) {
             Button("好", role: .cancel) {}
         } message: {
-            Text("已退出管理员账号。可以在「设置」中重新登录。")
+            Text("已清除失效的登录信息。请在对应面板的设置中重新登录。")
         }
         .alert("无法保存设置", isPresented: Binding(
             get: { monitor.storageError != nil },
@@ -66,6 +55,31 @@ private struct PulseRoot: View {
         } message: {
             Text(monitor.storageError ?? "")
         }
+    }
+}
+
+private struct PanelActivity: View {
+    let panel: Panel
+    let active: Bool
+    @Environment(Monitor.self) private var monitor
+
+    var body: some View {
+        let refresh = active && monitor.failures[panel.url]?.deniesAccess != true
+        Color.clear
+            .task(id: refresh) {
+                if refresh { await monitor.watch(panel) }
+            }
+            .task(id: active ? panel.account?.expires : nil) {
+                guard active, let account = panel.account, !account.usesAPIKey else { return }
+                do { try await Task.sleep(for: .seconds(max(0, account.expires.timeIntervalSinceNow))) }
+                catch { return }
+                if !Task.isCancelled { monitor.signOut(from: panel, expired: true) }
+            }
+            #if !targetEnvironment(simulator) || !DEBUG
+            .task(id: active ? monitor.feed(for: panel) : nil) {
+                if active, let feed = monitor.feed(for: panel) { await monitor.listen(feed) }
+            }
+            #endif
     }
 }
 #endif

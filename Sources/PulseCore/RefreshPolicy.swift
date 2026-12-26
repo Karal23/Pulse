@@ -18,6 +18,10 @@ package struct HistorySeries: Sendable {
     package let period: Period
     package let samples: [Sample]
     package let fetched: Date
+    package var lines: ProbeHistory?
+    // A hub returns packet loss for the whole requested interval separately
+    // from its plot. Only the one-hour timeline belongs in the fleet cache.
+    package var probeSummary: Measurements?
 
     // Match the Worker's history cache windows. A new machine can be empty briefly.
     package var expires: Date {
@@ -64,15 +68,15 @@ package final class HistoryStore {
         }
     }
 
-    package func load(id: String, period: Period, force: Bool) async throws -> HistorySeries {
+    package func load(id: String, period: Period, force: Bool, capacities: Measurements? = nil) async throws -> HistorySeries {
         try Task.checkCancellation()
         let key = Key(server: id, period: period)
         if let task = loading[key] { return try await task.value }
         if !force, let series = cached[key], series.expires > Date.now { return series }
         let task = Task { [client, panel] in
-            let samples = try await client.history(panel, id: id, period: period)
+            let series = try await client.series(panel, id: id, period: period, capacities: capacities)
             try Task.checkCancellation()
-            return HistorySeries(period: period, samples: samples, fetched: .now)
+            return series
         }
         loading[key] = task
         defer { if loading[key] == task { loading[key] = nil } }

@@ -20,9 +20,9 @@ package enum AdditionalReading: String, CaseIterable, Sendable {
 extension Measurements {
     package func reading(_ reading: AdditionalReading) -> Double? {
         switch reading {
-        case .load1: return load?[0]
-        case .load5: return load?[1]
-        case .load15: return load?[2]
+        case .load1: return load?.first
+        case .load5: return load?.dropFirst().first
+        case .load15: return load?.dropFirst(2).first
         case .swap:
             guard let used = self[.swap_used], let total = self[.swap_total], total > 0 else { return nil }
             return used / total * 100

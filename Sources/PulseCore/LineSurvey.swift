@@ -145,13 +145,14 @@ package struct LineSurvey: Sendable {
 
     // Count configured probe slots, not assumed common destinations.
     package func lossImpact(at index: Int?) -> (hosts: Int, probes: Int) {
+        struct Channel: Hashable { let source: URL?; let probe: Probe }
         var hosts = Set<String>()
-        var probes = Set<Probe>()
+        var probes = Set<Channel>()
         for line in lines {
             let reading = index.map { line.history[$0] } ?? line.latest
             if (reading.loss ?? 0) > 0 {
                 hosts.insert(line.server.id)
-                probes.insert(line.probe)
+                probes.insert(Channel(source: line.server.source, probe: line.probe))
             }
         }
         return (hosts.count, probes.count)
@@ -216,7 +217,7 @@ package struct LineSurvey: Sendable {
                     present.formUnion(point.values.keys)
                 }
             }
-            for probe in Probe.allCases where present.contains(probe) {
+            for probe in present.sorted() {
                 let samples = (0..<count).map { index in
                     Reading(ping: pings[index][probe], loss: losses[index][probe], timestamp: timestamps[index])
                 }

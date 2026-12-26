@@ -50,7 +50,7 @@ package struct AdminClient: Sendable {
     private let panel: Panel
 
     package init?(client: PanelClient, panel: Panel) {
-        guard panel.account != nil else { return nil }
+        guard panel.backend == .cf, panel.account != nil else { return nil }
         self.transport = client
         self.panel = panel
     }
@@ -63,7 +63,7 @@ package struct AdminClient: Sendable {
 
     package static func login(client: PanelClient, panel: Panel, username: String, password: String) async throws -> Panel {
         let name = username.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, !password.isEmpty else { throw AdminError.credentials }
+        guard panel.backend == .cf, !name.isEmpty, !password.isEmpty else { throw AdminError.credentials }
         var request = panel.signedOut().adminRequest()
         request.httpBody = try JSONSerialization.data(withJSONObject: [
             "action": "login", "username": name, "password": password

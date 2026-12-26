@@ -4,7 +4,22 @@ import PulseCore
 
 extension Server {
     func matches(_ query: String) -> Bool {
-        [name, region, group, location].compactMap { $0 }.contains { $0.localizedStandardContains(query) }
+        [name, region, group, sourceGroup, location].compactMap { $0 }.contains { $0.localizedStandardContains(query) }
+    }
+}
+
+struct ScopedServerName: View {
+    let server: Server
+
+    var body: some View {
+        if server.source != nil, let site = server.group {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(server.name)
+                Text(site).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            }
+        } else {
+            Text(server.name)
+        }
     }
 }
 
@@ -170,7 +185,7 @@ private struct ServerRow: View, Equatable {
                         .foregroundStyle(!online ? Color.alertRed : warning ? Color.amber : Color.pulse)
                         .font(.caption.weight(.semibold))
                 }
-                Text(server.name).font(.subheadline.weight(.semibold))
+                ScopedServerName(server: server).font(.subheadline.weight(.semibold))
                     .lineLimit(2).fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -204,7 +219,7 @@ private struct ServerRow: View, Equatable {
 
     private var delay: String? {
         guard let rise, let difference = rise.increase else { return nil }
-        let name = dashboard.name(for: rise.probe)
+        let name = server.name(for: rise.probe, on: dashboard)
         if case .home = style {
             return name + "延迟升至 " + Format.metric(.ping(rise.probe), rise.latest.ping)
         }
@@ -334,7 +349,7 @@ private struct ServerRow: View, Equatable {
                 HStack(alignment: .top, spacing: 12) {
                     ForEach(ordered[start..<min(start + columns, ordered.count)], id: \.self) { probe in
                         let loss = server.metrics.value(.loss(probe)) ?? 0
-                        let label = Text(dashboard.name(for: probe)).foregroundStyle(.primary.opacity(0.67))
+                        let label = Text(server.name(for: probe, on: dashboard)).foregroundStyle(.primary.opacity(0.67))
                         let delay = Text(loss >= 100 ? "全丢包" : Format.metric(.ping(probe), server.metrics.value(.ping(probe))))
                             .monospacedDigit().fontWeight(.medium)
                             .foregroundStyle(loss > 0 ? Color.amber : Color.primary)
@@ -354,7 +369,7 @@ private struct ServerRow: View, Equatable {
         var items = [String]()
         if online {
             let metrics = Metric.resources + [.download, .upload] + probes.flatMap { [Metric.ping($0), .loss($0)] }
-            items = metrics.map { $0.title(in: dashboard) + " " + Format.metric($0, server.metrics.value($0)) }
+            items = metrics.map { $0.title(in: dashboard, for: server) + " " + Format.metric($0, server.metrics.value($0)) }
             if let delay { items.append(delay) }
         } else {
             items.append(offlineTime)

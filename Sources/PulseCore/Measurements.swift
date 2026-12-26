@@ -1,21 +1,41 @@
 import Foundation
 
-package enum Probe: String, CaseIterable, Codable, Sendable {
-    case ct, cu, cm, bd, node_1, node_2, node_3, node_4
+package struct Probe: Hashable, Comparable, Sendable {
+    package let rawValue: String
+    package let defaultName: String
+    private let order: Int
+
+    private init(_ key: String, _ name: String, _ order: Int) {
+        self.rawValue = key
+        self.defaultName = name
+        self.order = order
+    }
+
+    // CF slots have a fixed wire format. Task IDs on the other panels are
+    // sparse and unbounded, and two distinct tasks can have the same name.
+    package static let ct = Probe("ct", "电信", -8)
+    package static let cu = Probe("cu", "联通", -7)
+    package static let cm = Probe("cm", "移动", -6)
+    package static let bd = Probe("bd", "BGP", -5)
+    package static let node_1 = Probe("node_1", "节点 1", -4)
+    package static let node_2 = Probe("node_2", "节点 2", -3)
+    package static let node_3 = Probe("node_3", "节点 3", -2)
+    package static let node_4 = Probe("node_4", "节点 4", -1)
+    package static let allCases: [Self] = [.ct, .cu, .cm, .bd, .node_1, .node_2, .node_3, .node_4]
+
+    static func task(_ id: Int, name: String?) -> Self {
+        let label = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return Self("task_\(id)", label.isEmpty ? "线路 \(id)" : label, id)
+    }
+
+    package static func < (lhs: Self, rhs: Self) -> Bool { (lhs.order, lhs.rawValue) < (rhs.order, rhs.rawValue) }
+    package static func == (lhs: Self, rhs: Self) -> Bool { lhs.rawValue == rhs.rawValue }
+    package func hash(into hasher: inout Hasher) { hasher.combine(rawValue) }
 
     var nameKey: String {
         (rawValue.hasPrefix("node") ? "" : "custom_") + rawValue + "_name"
     }
 
-    package var defaultName: String {
-        switch self {
-        case .ct: "电信"
-        case .cu: "联通"
-        case .cm: "移动"
-        case .bd: "BGP"
-        default: "节点 " + rawValue.suffix(1)
-        }
-    }
 }
 
 package enum Metric: Hashable, Sendable {
@@ -91,6 +111,7 @@ package struct Measurements: Decodable, Equatable, Sendable {
         case cpu, cpu_cores, ram_total, ram_used, disk_total, disk_used, swap_total, swap_used
         case net_in_speed, net_out_speed, net_rx, net_tx, net_rx_monthly, net_tx_monthly
         case processes, tcp_conn, udp_conn
+        case cpu_peak, download_peak, upload_peak
     }
 
     private var numbers: [Field: Double] = [:]
@@ -118,6 +139,46 @@ package struct Measurements: Decodable, Equatable, Sendable {
     private struct ProbeValue: Equatable, Sendable {
         var ping: Double?
         var loss: Double?
+    }
+
+    init(bytes values: [Field: Double?] = [:], load: [Double]? = nil, graphics: [String]? = nil) {
+        numbers = values.compactMapValues { value in
+            guard let value, value.isFinite, value >= 0 else { return nil }
+            return value
+        }
+        // The shared CF resource model stores capacity and usage in MiB.
+        // Network counters and rates stay in bytes and bytes per second.
+        for field in [Field.ram_total, .ram_used, .swap_total, .swap_used, .disk_total, .disk_used] {
+            if let number = numbers[field] { numbers[field] = number / 1_048_576 }
+        }
+        if let load, load.count == 1 || load.count == 3, load.allSatisfy({ $0.isFinite && $0 >= 0 }) {
+            self.load = load
+        }
+        self.graphics = graphics
+    }
+
+    mutating func set(_ probe: Probe, ping: Double?, loss: Double?) {
+        probes[probe] = ProbeValue(ping: ping.flatMap { $0 >= 0 && $0.isFinite ? $0 : nil },
+                                   loss: loss.flatMap { (0...100).contains($0) ? $0 : nil })
+    }
+
+    mutating func replaceProbes(_ readings: [Probe: ProbeHistory.Reading]) {
+        probes.removeAll(keepingCapacity: true)
+        for (probe, reading) in readings { set(probe, ping: reading.ping, loss: reading.loss) }
+    }
+
+    func withLatestProbes(from live: Self) -> Self {
+        guard !live.probes.isEmpty else { return self }
+        var current = self
+        current.probes = live.probes
+        return current
+    }
+
+    mutating func useCapacities(from current: Self) {
+        // Komari can use zero for missing totals in its historical records.
+        for field in [Field.ram_total, .swap_total, .disk_total] where (self[field] ?? 0) == 0 {
+            if let capacity = current[field], capacity > 0 { numbers[field] = capacity }
+        }
     }
 
     package init(from decoder: Decoder) throws {
@@ -182,10 +243,7 @@ package struct Measurements: Decodable, Equatable, Sendable {
     package subscript(_ field: Field) -> Double? { numbers[field] }
 
     package var activeProbes: [Probe] {
-        Probe.allCases.filter {
-            guard let value = probes[$0] else { return false }
-            return value.ping != nil || value.loss != nil
-        }
+        probes.compactMap { $0.value.ping != nil || $0.value.loss != nil ? $0.key : nil }.sorted()
     }
 
     package var needsAttention: Bool {

@@ -176,7 +176,7 @@ private struct HomeDigest: View {
             }
             if plans.limited > 0 || plans.dated > 0 {
                 Button { compare(.plans, .all) } label: {
-                    HomePlans(plans: plans, date: cluster.date)
+                    HomePlans(plans: plans, date: cluster.date, trafficBase: cluster.trafficBase)
                 }
                 .padding(.top, 13)
                 .accessibilityHint(plans.dated > 0 ? "按到期顺序查看各台服务器" : "按剩余流量查看各台服务器")
@@ -252,9 +252,9 @@ private struct HomeDigest: View {
                 layout {
                     rate(download)
                     rate(upload)
-                    let amount = month.bytes.map { Format.byteParts($0) }
+                    let amount = month.bytes.map { Format.byteParts($0, base: Double(cluster.trafficBase)) }
                     if cluster.members.contains(where: { $0.plan.showsTraffic }) {
-                        figure(month.complete || amount == nil ? "本月流量" : "月流量·部分",
+                        figure(month.complete || amount == nil ? cluster.trafficPeriod + "流量" : "流量·部分",
                                value: amount?.value ?? "—", unit: amount?.unit ?? "")
                     }
                 }

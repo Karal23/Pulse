@@ -134,9 +134,9 @@ struct PlanTotals: View {
         VStack(alignment: .leading, spacing: 12) {
             if let left = plans.remaining {
                 layout {
-                    fact("计量已用", Format.bytes(plans.used))
-                    fact("剩余流量", Format.bytes(left))
-                    fact(plans.limited == plans.measured ? "总限额" : "计入限额", Format.bytes(plans.capacity))
+                    fact("计量已用", Format.bytes(plans.used, base: cluster.trafficBase))
+                    fact("剩余流量", Format.bytes(left, base: cluster.trafficBase))
+                    fact(plans.limited == plans.measured ? "总限额" : "计入限额", Format.bytes(plans.capacity, base: cluster.trafficBase))
                 }
                 Meter(percent: (1 - left / plans.capacity) * 100)
             } else if plans.limited > 0 {
@@ -207,7 +207,9 @@ struct NetworkTotals: View {
 
     var body: some View {
         let total = cluster.monthlyTraffic
-        let detail = total.bytes.map { (total.complete ? "本月收发 " : "本月收发（部分）") + Format.bytes($0) }
+        let detail = total.bytes.map {
+            cluster.trafficPeriod + (total.complete ? "收发 " : "收发（部分）") + Format.bytes($0, base: cluster.trafficBase)
+        }
         let layout = type >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
                                       : AnyLayout(HStackLayout(alignment: .top, spacing: 20))
         let traffic = monitor.traffic

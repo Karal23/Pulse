@@ -31,7 +31,7 @@ struct HistoryCard: View {
     }
 
     @ViewBuilder private var summary: some View {
-        if let first = trend.points.first, trend.points.allSatisfy({ $0.value == first.value }) {
+        if let first = trend.points.first, trend.peak?.value == first.value, trend.points.allSatisfy({ $0.value == first.value }) {
             let count = trend.points.count
             let value = Format.metric(metric, first.value)
             Text(count == 1 ? "1 个采样点，数值为 \(value)" : "\(count) 个采样点均为 \(value)")

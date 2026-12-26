@@ -3,11 +3,25 @@ import Foundation
 import FoundationNetworking
 #endif
 
+package enum PanelKind: String, Codable, CaseIterable, Sendable {
+    case cf, komari, monitor
+
+    package var title: String {
+        switch self {
+        case .cf: "CF-Server-Monitor"
+        case .komari: "Komari"
+        case .monitor: "极简探针"
+        }
+    }
+}
+
 package struct Panel: Codable, Equatable, Sendable {
     package struct Account: Codable, Equatable, Sendable {
         package let username: String
         package let expires: Date
         let token: String
+        var apiKey: Bool?
+        package var usesAPIKey: Bool { apiKey == true }
     }
 
     package let url: URL
@@ -15,9 +29,14 @@ package struct Panel: Codable, Equatable, Sendable {
     package private(set) var account: Account?
     // Missing on profiles saved before 4.2. Keep the default out of the Keychain.
     package let userAgent: String?
-    package static let defaultUserAgent = "Pulse/5.0"
+    package static let defaultUserAgent = "Pulse/6.0"
+    // A missing kind is a CF profile saved before support for other panels.
+    private let kind: PanelKind?
+    package var backend: PanelKind { kind ?? .cf }
+    package let nickname: String?
 
-    package init(address: String, password: String = "", userAgent: String = "") throws {
+    package init(address: String, password: String = "", userAgent: String = "",
+                 backend: PanelKind = .cf, nickname: String = "") throws {
         let input = address.trimmingCharacters(in: .whitespacesAndNewlines)
         let text = input.contains("://") ? input : "https://" + input
         guard var parts = URLComponents(string: text),
@@ -41,7 +60,10 @@ package struct Panel: Codable, Equatable, Sendable {
             throw PanelError.invalidPassword
         }
         self.url = url
-        self.password = secret
+        self.password = backend == .cf ? secret : ""
+        self.kind = backend == .cf ? nil : backend
+        let name = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.nickname = name.isEmpty ? nil : name
         self.userAgent = try Self.customUserAgent(userAgent)
     }
 
@@ -56,19 +78,30 @@ package struct Panel: Codable, Equatable, Sendable {
     }
 
     package var title: String {
-        String(url.absoluteString.dropFirst("https://".count))
+        nickname ?? addressLabel
     }
 
-    package func updating(address: String, password: String, userAgent: String) throws -> Self {
-        var next = try Self(address: address, password: password, userAgent: userAgent)
-        if next.url == url { next.account = account }
+    package var addressLabel: String { String(url.absoluteString.dropFirst("https://".count)) }
+
+    var origin: String? {
+        var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        components?.path = ""
+        return components?.string
+    }
+
+    package func updating(address: String, password: String, userAgent: String,
+                          backend: PanelKind? = nil, nickname: String? = nil) throws -> Self {
+        var next = try Self(address: address, password: password, userAgent: userAgent,
+                            backend: backend ?? self.backend, nickname: nickname ?? self.nickname ?? "")
+        if next.url == url && next.backend == self.backend { next.account = account }
         return next
     }
 
-    func signedIn(as username: String, token: String) -> Self {
+    func signedIn(as username: String, token: String, apiKey: Bool = false, expires: Date? = nil) -> Self {
         var panel = self
-        // CFSM sessions expire seven days after issue. The server can revoke one earlier.
-        panel.account = Account(username: username, expires: Date.now.addingTimeInterval(604800), token: token)
+        let days: Double = switch backend { case .cf: 7; case .komari: 30; case .monitor: 14 }
+        let expiry = expires ?? (apiKey ? .distantFuture : Date.now.addingTimeInterval(days * 86_400))
+        panel.account = Account(username: username, expires: expiry, token: token, apiKey: apiKey ? true : nil)
         return panel
     }
 
@@ -101,10 +134,19 @@ package struct Panel: Codable, Equatable, Sendable {
         var request = URLRequest(url: parts.url!, timeoutInterval: 15)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue(userAgent ?? Self.defaultUserAgent, forHTTPHeaderField: "User-Agent")
-        if let account, account.expires > .now {
-            request.setValue("Bearer " + account.token, forHTTPHeaderField: "Authorization")
+        if webSocket && backend == .komari {
+            // Komari checks the page origin against Host before upgrading.
+            request.setValue(origin, forHTTPHeaderField: "Origin")
         }
-        if !password.isEmpty {
+        if let account, account.expires > .now {
+            if backend == .cf || account.usesAPIKey {
+                request.setValue("Bearer " + account.token, forHTTPHeaderField: "Authorization")
+            } else {
+                let cookie = backend == .komari ? "session_token" : "monitor_session"
+                request.setValue(cookie + "=" + account.token, forHTTPHeaderField: "Cookie")
+            }
+        }
+        if backend == .cf && !password.isEmpty {
             request.setValue(password, forHTTPHeaderField: "X-App-Password")
         }
         return request
@@ -112,7 +154,7 @@ package struct Panel: Codable, Equatable, Sendable {
 }
 
 package enum PanelError: LocalizedError, Equatable {
-    case address, https, invalidPassword, invalidUserAgent
+    case address, https, invalidPassword, invalidUserAgent, duplicate
     case access, forbidden, turnstile, challenge
     case redirect, missing, invalidData, historyUnavailable
     case network, timedOut, tls, storage
@@ -128,16 +170,17 @@ package enum PanelError: LocalizedError, Equatable {
     package var errorDescription: String? {
         switch self {
         case .address: "请填写面板首页地址，去掉账号和查询参数。"
+        case .duplicate: "这个地址已保存。请在面板列表中选择它。"
         case .https: "请使用以 https:// 开头的安全地址。"
         case .invalidPassword: "App 口令中不能包含换行或控制字符。"
         case .invalidUserAgent: "请检查字符是否符合面板的 UA 规则，最多 100 个字符。"
-        case .access: "请登录面板或核对只读 App 口令。"
+        case .access: "请登录面板。使用只读 App 口令时请核对口令。"
         case .turnstile: "面板已开启人机验证，请核对 App 口令。"
         case .challenge: "Cloudflare 要求浏览器验证。若站点有指定的 User-Agent，请核对后重试。"
         case .forbidden: "站点拒绝了访问。请核对 App 口令和站点的访问规则。"
         case .redirect: "面板返回了重定向，请改用最终的 HTTPS 地址。"
         case .missing: "找不到接口，请检查面板地址。"
-        case .invalidData: "没有收到有效的监控数据，请确认这是 CF-Server-Monitor 面板。"
+        case .invalidData: "没有收到有效的监控数据，请核对面板类型和地址。"
         case .historyUnavailable: "面板暂时无法提供这台服务器的历史数据。"
         case .network: "无法连接面板，请检查网络和面板地址。"
         case .timedOut: "连接超时，请稍后重试。"

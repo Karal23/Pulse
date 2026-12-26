@@ -23,9 +23,26 @@ final class PreviewProtocol: URLProtocol {
         }
     }
 
+    static func body(_ request: URLRequest) -> Data? {
+        if let data = request.httpBody { return data }
+        guard let stream = request.httpBodyStream else { return nil }
+        stream.open()
+        defer { stream.close() }
+        var bytes = [UInt8](repeating: 0, count: 4096), result = Data()
+        while true {
+            let count = stream.read(&bytes, maxLength: bytes.count)
+            if count <= 0 { return result }
+            result.append(contentsOf: bytes.prefix(count))
+        }
+    }
+
     private func respond() {
         let url = request.url!
         let host = url.host()
+        if let host, let reply = PanelPreview.response(host: host, request: request) {
+            finish(status: reply.0, data: reply.1, headers: reply.2)
+            return
+        }
         if host == "team.test" || host == "office.test" || host == "expire.test" {
             let (status, data) = AdminPreview.response(to: request)
             finish(status: status, data: data)

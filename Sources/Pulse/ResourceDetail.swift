@@ -146,7 +146,7 @@ struct ResourceDetail: View {
         let high = (node?.percent ?? 0) >= 90
         return VStack(alignment: .leading, spacing: 9) {
             layout {
-                Text(server.name).font(.headline)
+                ScopedServerName(server: server).font(.headline)
                 if !stacked { Spacer(minLength: 0) }
                 LiveNumber(node == nil ? "无记录" : Format.percent(node?.percent, digits: 1))
                     .font(.system(.headline, design: .rounded, weight: .semibold))

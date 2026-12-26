@@ -14,6 +14,7 @@ package struct Cluster: Sendable {
     package let online: [Server]
     package let offline: [Server]
     package let attention: [Server]
+    package let trafficBase: Int
 
     package init(_ dashboard: Dashboard, at date: Date, group: String? = nil, ids: Set<String>? = nil) {
         self.date = date
@@ -29,6 +30,13 @@ package struct Cluster: Sendable {
         online = members.filter { $0.isOnline(at: date) }
         offline = members.filter { !$0.isOnline(at: date) }
         attention = online.filter { $0.metrics.needsAttention }
+        // Aggregate raw bytes first. A decimal panel keeps its own unit
+        // convention, while a mixed collection uses the app's binary units.
+        let reporting = members.lazy.filter {
+            $0.plan.showsTraffic && ($0.plan.limit != nil || $0.metrics[.net_rx_monthly] != nil ||
+                $0.metrics[.net_tx_monthly] != nil || $0.metrics[.net_rx] != nil || $0.metrics[.net_tx] != nil)
+        }
+        trafficBase = !reporting.isEmpty && reporting.allSatisfy { $0.plan.trafficBase == 1000 } ? 1000 : 1024
     }
 
     package func resource(_ metric: Metric) -> ResourceUsage {

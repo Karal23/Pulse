@@ -3,11 +3,6 @@ import Foundation
 import PulseCore
 import Security
 
-struct SavedPanel: Codable {
-    let panel: Panel
-    var pins: Set<String> = []
-}
-
 enum PanelKeychain {
     private static var key: [String: Any] {
         [
@@ -17,18 +12,18 @@ enum PanelKeychain {
         ]
     }
 
-    static func load() throws -> SavedPanel? {
+    static func load() throws -> PanelLibrary {
         var query = key
         query[kSecReturnData as String] = true
         var item: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &item)
-        if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess, let data = item as? Data,
-              let panel = try? JSONDecoder().decode(SavedPanel.self, from: data) else { throw PanelError.storage }
-        return panel
+        if status == errSecItemNotFound { return PanelLibrary() }
+        guard status == errSecSuccess, let data = item as? Data else { throw PanelError.storage }
+        return try PanelLibrary(data: data)
     }
 
-    static func save(_ panel: SavedPanel) throws {
+    static func save(_ panel: PanelLibrary) throws {
+        if panel.entries.isEmpty { try remove(); return }
         let fields: [String: Any] = [
             kSecValueData as String: try JSONEncoder().encode(panel),
             kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly

@@ -33,7 +33,7 @@ struct LatencyPreview: View {
                     let tint: Color = loss > 0 ? .amber : .ocean
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(dashboard.name(for: probe)).font(.footnote)
+                            Text(server.name(for: probe, on: dashboard)).font(.footnote)
                                 .fixedSize(horizontal: false, vertical: true)
                             Text(loss >= 100 ? "全丢包" : Format.metric(.ping(probe), server.metrics.value(.ping(probe))))
                                 .font(.headline)
