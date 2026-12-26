@@ -1,63 +1,68 @@
 # Pulse
 
-Pulse 是一款原生 iPhone 服务器监控客户端，支持 [CF-Server-Monitor](https://github.com/huilang-me/CF-Server-Monitor)、[Komari](https://github.com/komari-monitor/komari) 和[极简探针](https://github.com/monitor-probe/monitor)。在一屏里看哪些服务器离线、流量还剩多少、哪台快到期。点进一台服务器，就能回看同一时刻的资源、网速和线路表现。
+Pulse 是一款原生 iPhone 服务器监控客户端。把 CF-Server-Monitor、Komari 和极简探针接到一起，在总览里看哪台机器离线、流量还剩多少、哪台即将到期。点进一台服务器，可以把资源、网速和线路对齐到同一时刻回看。
 
-**[下载最新版本](https://github.com/Karal23/Pulse/releases/latest)** · [使用指南](docs/guide.md) · [指标口径](docs/guide.md#指标口径) · [请求频率](docs/guide.md#请求频率)
+**[下载未签名 IPA](https://github.com/Karal23/Pulse/releases/latest)** · [面板兼容性](#面板兼容性) · [界面预览](#界面预览) · [使用指南](docs/guide.md)
 
-![浅色总览显示 6 台服务器的在线状态和流量，深色详情显示华东节点的资源、网速与三条线路](docs/screenshots/overview.png)
+![Pulse 多面板总览与切换菜单，展示三个来源的在线状态、流量和到期时间](docs/screenshots/multi-panel.webp)
+
+## 面板兼容性
+
+下表是 **Pulse 6.0.0 实际连接验证过的面板服务端版本**。Pulse 直接访问面板 API。服务器上安装的采集 Agent 另有版本号。
+
+| 面板 | 已验证版本 | 私有面板的访问方式 |
+| --- | --- | --- |
+| [CF-Server-Monitor](https://github.com/huilang-me/CF-Server-Monitor) | [2.8.8 Beta3](https://github.com/huilang-me/CF-Server-Monitor/blob/9e21fa8c9a804bb2332dcc8ef833cab4f23a2c6c/version.json) | 只读 App 口令或面板账号 |
+| [Komari](https://github.com/komari-monitor/komari) | [1.7.0](https://github.com/komari-monitor/komari/releases/tag/1.7.0) | 账号密码，支持两步验证。也可用系统 API Key 查看 |
+| [极简探针](https://github.com/monitor-probe/monitor) | [v1.6.1](https://github.com/monitor-probe/monitor/releases/tag/v1.6.1) | 应急密码 |
+
+CF 的实测环境基于上述版本做过定制，线上验证限于访客读取。版本号仅表示验证范围。**面板升级或二次开发可能改变接口**，影响登录、实时更新、历史记录或管理操作。反馈问题时请附上 Pulse 和面板的版本号，并隐去真实地址、账号和凭据。
 
 ## 安装与连接
 
-1. 从 [Releases](https://github.com/Karal23/Pulse/releases) 下载未签名 IPA，自行签名后安装。需要 **iOS 26.0 或更高版本**。本分支的多面板功能从 **6.0** 开始提供，5.x 仅支持 CF-Server-Monitor。
-2. 填写自己的面板域名或 HTTPS 地址，保留反向代理的路径前缀。默认自动识别，也可以手动选择类型。公开面板点「连接面板」即可。
-3. 在总览右上角点叠层图标，可添加和切换面板。选「全部面板」跨站查看在线状态、流量和到期日，点服务器查看它所在面板的历史。管理时切回对应面板。
+1. 在 [Releases](https://github.com/Karal23/Pulse/releases) 下载 IPA，自行签名安装。需要 **iOS 26.0 或更高版本** 的 iPhone。可用同一版本的 `SHA256SUMS` 核对签名前的文件。
+2. 输入自己的域名或 HTTPS 地址，保留反向代理的路径前缀。默认自动识别面板类型，也可手动选择。公开面板直接点「连接面板」，私有面板按上表选择身份。
+3. 在总览右上角点叠层图标添加或切换面板。选「全部面板」跨站查看，点服务器进入它所属面板的详情。管理时先切回单个面板，再用管理身份登录。
 
-| 面板 | 访问私有站点 | 登录后的原生管理 |
-| --- | --- | --- |
-| CF-Server-Monitor | 只读 App 口令或面板账号 | 服务器、探测、通知、站点设置和 Cloudflare 用量 |
-| Komari | 账号密码，支持两步验证。系统 API Key 可用于查看 | 服务器、套餐、线路分配、站点名称和访客访问 |
-| 极简探针 | 应急密码 | 服务器、套餐、线路分配、站点名称和访客访问 |
-
-可见服务器和历史范围取决于面板版本、配置和当前身份。覆盖安装时请沿用原签名团队、包标识与钥匙串权限。详细说明见[连接与切换](docs/guide.md#开始使用)。
+**从 5.x 升级时**，请沿用原签名团队、包标识与钥匙串权限，以便读取之前的面板和置顶记录。保存多面板配置后，5.x 无法读取新版配置。[连接、切换与升级说明](docs/guide.md#开始使用)
 
 ## 界面预览
 
-以下截图展示 CF-Server-Monitor 的使用示例，来自 iOS 模拟器，使用演示数据。点图可以放大查看。
+以下浅色与深色截图均来自 iPhone 模拟器，使用虚构面板和演示数据。点图放大，或进入各面板的完整图集。
 
-### 逐台对比，回看峰值
+### CF-Server-Monitor
 
-在[对比页](docs/guide.md#对比)按 CPU 排序，或查看每台机器占总网速的比例。点进[单机详情](docs/guide.md#单机详情)，选中 CPU 峰值，就能看到当时的上传和下载速度。
+选中丢包时段，找到受影响的服务器和线路，再看当时的延迟与丢包率。管理员可维护服务器、探测和通知设置，后台配置读取权限后还能查看 Cloudflare 账号用量。[查看全部 7 张](docs/screenshots/cf-server-monitor/)
 
 <p align="center">
-  <img src="docs/screenshots/comparison.png" width="400" alt="资源热力表和最近 60 秒的上下行网速、逐台占比">
-  <img src="docs/screenshots/history.png" width="400" alt="在近 7 天历史中选中 CPU 峰值，下载和上传读数同步到同一次采样">
+  <img src="docs/screenshots/cf-server-monitor/network.webp" width="400" alt="选中三台服务器丢包的时段，进入大阪节点查看同一时段的延迟、丢包率和 P95">
+  <img src="docs/screenshots/cf-server-monitor/admin.webp" width="400" alt="CF-Server-Monitor 的服务器管理、站点设置与 Cloudflare 今日用量">
 </p>
 
-### 查看套餐与线路
+### Komari
 
-从总览的「最近到期」进入[流量与到期](docs/guide.md#对比)，查看哪台机器需要续费。在[线路页](docs/guide.md#线路)选中丢包时段，再点一条线路查看延迟曲线、丢包率和 P95。
+从资源热力表点开 CPU，查看各台机器用了几核、还剩几核。进入「流量与续费」，可以核对本期起止时间、计量方式和余量。[查看全部 7 张](docs/screenshots/komari/)
 
 <p align="center">
-  <img src="docs/screenshots/plans.png" width="400" alt="按到期日排列各台余量，展开一台服务器的计费方式、重置日与续费信息">
-  <img src="docs/screenshots/network.png" width="400" alt="选中丢包高峰后查看对应节点的延迟、丢包率和 P95">
+  <img src="docs/screenshots/komari/comparison.webp" width="400" alt="六台 Komari 服务器按 CPU 排序的热力表和逐台 CPU 占用排名">
+  <img src="docs/screenshots/komari/plans.webp" width="400" alt="按到期日排序的流量余量和东京节点按固定天数计算的流量周期">
 </p>
 
-### 连接与管理
+### 极简探针
 
-按面板设置选择[访问方式](docs/guide.md#开始使用)。管理员可以在[管理页](docs/guide.md#管理)维护服务器、调整探测与通知设置，查看 Cloudflare 账号用量。
+在总览中定位离线或需要关注的服务器，进入单机详情对照多条线路的延迟与区间丢包率。管理员可设置每台机器的流量限额、计量方式和重置日。[查看全部 7 张](docs/screenshots/monitor/)
 
 <p align="center">
-  <img src="docs/screenshots/connection.png" width="400" alt="连接页支持只读口令和自定义 User-Agent，管理员可查看站点访问权限">
-  <img src="docs/screenshots/admin.png" width="400" alt="管理员可维护服务器、修改站点设置并查看 Cloudflare 账号用量">
+  <img src="docs/screenshots/monitor/overview.webp" width="400" alt="极简探针的服务器总览和首尔节点的资源、上下行及三条线路">
+  <img src="docs/screenshots/monitor/admin.webp" width="400" alt="极简探针服务器管理及单台服务器的限额、计量方式和每月重置日">
 </p>
 
 ## 数据与权限
 
-- 监控数据直接来自你配置的面板。Pulse 在前台同步，优先使用 WebSocket，并合并重复历史请求。请求会计入面板所用服务的用量。
-- 每个面板的连接信息和登录凭据分别保存在本机钥匙串。Pulse 不保存管理员密码或应急密码。只想查看时优先使用访客或只读身份。
-- 通过账号或应急密码登录单个面板后出现「管理」标签。保存配置、增删服务器会直接修改所连面板。Cloudflare 用量需要在 CF-Server-Monitor 后台配置读取权限。
-
-详见[数据与隐私](docs/guide.md#数据与隐私)。提交问题时，请移除面板地址、账号、口令、令牌等敏感信息。
+- 监控数据直接来自你配置的面板。Pulse 在前台同步，优先使用 WebSocket，并合并重复历史请求。请求会计入面板所用服务的用量。[请求频率](docs/guide.md#请求频率)
+- 每个面板的连接信息和访问凭据分别保存在本机钥匙串。Pulse 不保存管理员密码、应急密码或两步验证码。使用 Komari 系统 API Key 时，Pulse 只提供查看功能，密钥本身在服务端可能仍有写权限。[数据与隐私](docs/guide.md#数据与隐私)
+- 「全部面板」仅汇总成功读取的来源。同一台物理机上报到两个面板会计两次。流量按每台的计费规则计算，不同套餐的余额不能互相抵扣。[指标口径](docs/guide.md#指标口径)
+- 以管理身份登录单个面板后出现「管理」标签。保存设置和增删服务器会直接改动所连面板。可用功能与历史范围取决于面板配置和当前身份。[管理说明](docs/guide.md#管理)
 
 ## 从源码构建
 

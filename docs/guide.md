@@ -2,19 +2,21 @@
 
 [返回项目首页](../README.md) · [下载最新版本](https://github.com/Karal23/Pulse/releases/latest)
 
-Pulse 是一款使用 SwiftUI 和 Swift Charts 开发的原生 iPhone 客户端，支持 iOS 26.0 及以上版本。发布包为未签名 IPA，请自行签名后安装。下文描述 6.0 分支，5.x 仅支持 CF-Server-Monitor。
+Pulse 是一款使用 SwiftUI 和 Swift Charts 开发的原生 iPhone 客户端，支持 iOS 26.0 及以上版本。发布包为未签名 IPA，请自行签名后安装。下文适用于 Pulse 6.0.0。5.x 仅支持 CF-Server-Monitor。
 
 ## 开始使用
 
 填写面板首页的域名或 HTTPS 地址。使用反向代理时保留路径前缀。公开面板直接点「连接面板」。自动识别受网关或访问规则影响时，手动指定类型。要使用账号，点「登录」或从齿轮进入「登录面板」。
 
-| 面板 | 登录与权限 |
-| --- | --- |
-| [CF-Server-Monitor](https://github.com/huilang-me/CF-Server-Monitor) | 可填后端支持的只读 App 口令，查看私有站点、隐藏节点或更长历史。要管理面板，使用面板账号和密码。 |
-| [Komari](https://github.com/komari-monitor/komari/releases/tag/1.7.0) | 使用账号密码，可补充两步验证码或恢复码。选择「API Key」可通过系统密钥读取数据，Pulse 对此身份关闭管理入口。密钥在服务端可能仍有写入权限，请妥善保管。 |
-| [极简探针](https://github.com/monitor-probe/monitor/releases/tag/v1.6.1) | 使用站点的应急密码，无需填写用户名。仅启用第三方网页登录的站点可按面板的公开权限查看。 |
+| 面板与截图 | 已验证服务端版本 | 登录与权限 |
+| --- | --- | --- |
+| [CF-Server-Monitor](screenshots/cf-server-monitor/) | [2.8.8 Beta3](https://github.com/huilang-me/CF-Server-Monitor/blob/9e21fa8c9a804bb2332dcc8ef833cab4f23a2c6c/version.json) | 可填后端支持的只读 App 口令，查看私有站点、隐藏节点或更长历史。要管理面板，使用面板账号和密码。 |
+| [Komari](screenshots/komari/) | [1.7.0](https://github.com/komari-monitor/komari/releases/tag/1.7.0) | 使用账号密码，可补充两步验证码或恢复码。选择「API Key」可通过系统密钥读取数据，Pulse 对此身份关闭管理入口。密钥在服务端可能仍有写入权限，请妥善保管。 |
+| [极简探针](screenshots/monitor/) | [v1.6.1](https://github.com/monitor-probe/monitor/releases/tag/v1.6.1) | 使用站点的应急密码，无需填写用户名。仅启用第三方网页登录的站点可按面板的公开权限查看。 |
 
-Komari 和极简探针分别按表中链接的 1.7.0、v1.6.1 版本验证。其他版本需具备相同接口。浏览器 OAuth、通行密钥、交互式 Turnstile 和浏览器质询暂不支持。CF 面板允许使用 App 口令通过人机验证时，可先填只读口令再登录。App 口令与管理员密码各有独立的输入栏。
+版本号对应 Pulse 6.0.0 连接的面板服务端。CF 使用基于 2.8.8 Beta3 的定制部署，线上只验证了访客读取，管理操作使用隔离模拟数据验证。Komari 和极简探针使用单独部署的测试面板。升级或定制面板后，登录、历史、实时推送和管理接口都可能发生变化。若升级后出现异常，请先核对面板版本、访问身份和[所用接口](#数据与隐私)。
+
+浏览器 OAuth、通行密钥、交互式 Turnstile 和浏览器质询暂不支持。CF 面板允许使用 App 口令通过人机验证时，可先填只读口令再登录。App 口令与管理员密码各有独立的输入栏。
 
 「User-Agent」按面板分别保存，保留大小写和中间的空格，最多 100 个字符。清空可恢复默认。UA 本身不授予面板权限。
 
