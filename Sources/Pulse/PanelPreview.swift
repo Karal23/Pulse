@@ -11,7 +11,8 @@ enum PanelPreview {
     private static let sites = Mutex<[String: Site]>([:])
 
     static func response(host: String, request: URLRequest) -> (Int, Data, [String: String])? {
-        guard ["komari.test", "k-lock.test", "hub.test", "hub-b.test", "hub-lock.test", "partial.test"].contains(host)
+        guard ["komari.test", "k-lock.test", "lite.test", "lite-lock.test",
+               "hub.test", "hub-b.test", "hub-lock.test", "partial.test"].contains(host)
         else { return nil }
         return sites.withLock { state in
             if state[host] == nil { state[host] = Site(host) }
@@ -26,6 +27,7 @@ enum PanelPreview {
     private struct Site {
         let host: String
         let hub: Bool
+        let lite: Bool
         var isPublic: Bool
         var name = "星河网络"
         var nodes: [Row] = []
@@ -36,10 +38,12 @@ enum PanelPreview {
         init(_ host: String) {
             self.host = host
             hub = host.contains("hub") || host == "partial.test"
+            lite = host.hasPrefix("lite")
             isPublic = !host.contains("lock")
-            let names = hub ? ["首尔 · 计算", "大阪备份", "巴黎 · 冷存储"] : ["东京 · 轻量", "法兰克福", "多伦多 · 内部"]
+            let names = lite ? ["台北 · 白昼", "大阪 · 青空", "新加坡 · 海风", "巴黎 · 流萤", "温哥华 · 仓库", "赫尔辛基 · 备用", "伦敦 · 内部"] :
+                (hub ? ["首尔 · 计算", "大阪备份", "巴黎 · 冷存储"] : ["东京 · 轻量", "法兰克福", "多伦多 · 内部"])
             let unit = hub ? 1_000_000_000 : 1_073_741_824
-            for i in 0..<3 {
+            for i in names.indices {
                 var node: Row = ["name": names[i], "group": i == 0 ? "生产" : "备份", "cpu_cores": (i + 1) * 2,
                                  "mem_total": 4_294_967_296, "disk_total": 85_899_345_920, "swap_total": 1_073_741_824,
                                  "cpu_name": "Ampere Altra", "os": "Debian 13", "arch": "arm64",
@@ -51,10 +55,20 @@ enum PanelPreview {
                                 "expires_in": days, "billing_cycle": "monthly", "agent_version": "1.6",
                                 "kernel": "6.12", "online": i != 1] as Row) { _, new in new }
                 } else {
-                    node.merge(["uuid": "node-\(i)", "region": ["JP", "DE", "CA"][i], "virtualization": "KVM",
-                                "kernel_version": "6.12", "hidden": i == 2, "traffic_limit_type": "max",
+                    let region = lite ? ["🇹🇼","🇯🇵","🇸🇬","🇫🇷","🇨🇦","🇫🇮","🇬🇧"][i] : ["JP", "DE", "CA"][i]
+                    node.merge(["uuid": "node-\(i)", "region": region, "virtualization": "KVM",
+                                "kernel_version": "6.12", "hidden": i == names.count - 1, "traffic_limit_type": "max",
                                 "billing_cycle": 30, "auto_renewal": false, "cpu_physical_cores": i + 1,
                                 "expired_at": Date.now.addingTimeInterval(Double(days * 86400)).ISO8601Format()] as Row) { _, new in new }
+                    if lite {
+                        node["weight"] = 100 - i
+                        node["bandwidth"] = "1 Gbps"
+                        node["group"] = ["亚太","亚太","亚太","欧洲","北美","欧洲","欧洲"][i]
+                        node["traffic_reset_day"] = 1 + i
+                        node["traffic_reset_at"] = Date.now.addingTimeInterval(Double(3 + i) * 86400).ISO8601Format()
+                        node["remaining_value"] = "3.25"
+                        node["remaining_value_currency"] = "USD"
+                    }
                 }
                 nodes.append(node)
             }
@@ -121,6 +135,9 @@ enum PanelPreview {
             let denied = (401, [:] as Row, nil as String?)
             let done = (200, ["status": "success", "ok": true] as Row, nil as String?)
             if path == "/api/servers" { return (404, [:], nil) }
+            if path == "/api/version" {
+                return (200, ["data": lite ? ["version": "2.4.0", "deployment": "linux"] : ["version": "1.7.0"]], nil)
+            }
             if path == "/api/me" {
                 if hub { return (200, ["authed": signed, "site_name": name, "public_page": isPublic, "history_days": 14], nil) }
                 return (200, ["logged_in": signed, "username": signed ? "Tester" : "Guest"], nil)
@@ -130,6 +147,9 @@ enum PanelPreview {
             }
             if path == (hub ? "/api/auth/login" : "/api/login") {
                 guard body["password"] as? String == "sample" else { return denied }
+                if host == "lite-lock.test" && (body["2fa_code"] as? String) != "111111" {
+                    return (401, ["message": "2FA code is required"], nil)
+                }
                 if host == "k-lock.test" && (body["2fa_code"] as? String) != "111111" {
                     return (401, ["requires_2fa": true], nil)
                 }
@@ -172,12 +192,17 @@ enum PanelPreview {
                     let hours = Int(parameters?["hours"] ?? "") ?? 1
                     switch call["method"] as? String {
                     case "public:getNodesInformation": result = visible
+                    case "common:getNodes":
+                        var nodesByID: Row = [:]
+                        for node in visible { if let id = node["uuid"] as? String { nodesByID[id] = node } }
+                        result = nodesByID
                     case "common:getMe": result = ["logged_in": signed]
                     case "common:getNodesLatestStatus":
                         var map: Row = [:]
                         for (i, node) in visible.enumerated() {
                             var data = metrics(i, 59, now)
-                            data["traffic_cycle_mode"] = "fixed_days"
+                            if lite && node["uuid"] as? String == "node-5" { continue }
+                            data["traffic_cycle_mode"] = lite ? nil : "fixed_days"
                             data["traffic_cycle_start"] = Date.now.addingTimeInterval(-24 * 86400).ISO8601Format()
                             data["traffic_cycle_end"] = Date.now.addingTimeInterval(6 * 86400).ISO8601Format()
                             if i == 0 {

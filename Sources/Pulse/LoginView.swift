@@ -25,6 +25,7 @@ struct LoginView: View {
     private var hint: String {
         switch panel.backend {
         case .cf: "登录后可查看隐藏服务器、7 天历史并管理面板。"
+        case .lite: apiKey ? "使用系统 API Key 读取监控数据。管理节点请用账号登录。" : "如已开启两步验证，请输入动态验证码。"
         case .komari: apiKey ? "使用系统 API Key 读取监控数据。管理节点请用账号登录。" : "如已开启两步验证，可输入验证码或恢复码。"
         case .monitor: "使用极简探针的应急密码登录。密码只用于换取本机会话。"
         }
@@ -33,7 +34,7 @@ struct LoginView: View {
     var body: some View {
         NavigationStack {
             Form {
-                if panel.backend == .komari {
+                if panel.backend.usesKomariRPC {
                     Picker("登录方式", selection: $apiKey) {
                         Text("账号密码").tag(false)
                         Text("API Key").tag(true)
@@ -65,7 +66,7 @@ struct LoginView: View {
                         .submitLabel(.go)
                         .onSubmit(login)
                         .accessibilityIdentifier("loginPassword")
-                    if panel.backend == .komari && !apiKey {
+                    if panel.backend.usesKomariRPC && !apiKey {
                         TextField("两步验证码（可选）", text: $code)
                             .textContentType(.oneTimeCode)
                             .textInputAutocapitalization(.never)

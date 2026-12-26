@@ -92,21 +92,34 @@ package struct KomariStatus: Decodable, Sendable {
 
 private struct KomariNode: Decodable {
     let server: Server
+    let weight: Int
 
     init(from decoder: Decoder) throws {
+        try self.init(from: decoder, backend: .komari)
+    }
+
+    init(from decoder: Decoder, backend: PanelKind) throws {
         let f = try decoder.container(keyedBy: Key.self)
         guard let uuid = f.string("uuid") else { throw PanelError.invalidData }
+        weight = (try? f.decode(Int.self, forKey: Key("weight"))) ?? 0
         let days = try f.decodeIfPresent(Int.self, forKey: Key("billing_cycle"))
         let cycle = days.flatMap { $0 > 0 ? "\($0) 天" : ($0 == -1 ? "once" : nil) }
+        let lite = backend == .lite ? LiteInfo(f) : nil
+        let effective = lite == nil ? nil : f.number("effective_traffic_limit").flatMap { $0 > 0 ? $0 : nil }
+        let rule = lite == nil ? nil : f.string("effective_traffic_type")
+        let region = lite == nil ? f.string("region") : LiteInfo.region(f.string("region_override") ?? f.string("region"))
         let plan = ServicePlan(expiry: f.isoDate("expired_at"), price: f.number("price"),
                                currency: f.string("currency"), cycle: cycle, renews: f.flag("auto_renewal"),
-                               limit: f.number("traffic_limit"), method: TrafficMethod(rule: f.string("traffic_limit_type")))
+                               limit: effective ?? f.number("traffic_limit"),
+                               method: TrafficMethod(rule: rule ?? f.string("traffic_limit_type")),
+                               resetDay: lite == nil ? nil : f.number("traffic_reset_day").flatMap(Int.init(exactly:)),
+                               lite: lite)
         let metrics = Measurements(bytes: [
             .cpu_cores: f.number("cpu_cores"), .ram_total: f.number("mem_total"),
             .swap_total: f.number("swap_total"), .disk_total: f.number("disk_total")
         ], graphics: f.string("gpu_name").map { [$0] })
-        server = Server(backend: .komari, id: uuid, name: f.string("name") ?? uuid,
-                        group: f.string("group"), region: f.string("region"), os: f.string("os"),
+        server = Server(backend: backend, id: uuid, name: f.string("name") ?? uuid,
+                        group: f.string("group"), region: region, os: f.string("os"),
                         arch: f.string("arch"), cpu: f.string("cpu_name"), version: f.string("version"),
                         kernel: f.string("kernel_version"), tags: f.string("tags"),
                         virtualization: f.string("virtualization"), publicNote: f.string("public_remark"),
@@ -176,10 +189,11 @@ enum Komari {
     }
 
     private enum Call: Int, Encodable {
-        case nodes = 1, status, identity, load, ping
+        case nodes = 1, status, identity, load, ping, liteNodes
         var method: String {
             switch self {
             case .nodes: "public:getNodesInformation"
+            case .liteNodes: "common:getNodes"
             case .status: "common:getNodesLatestStatus"
             case .identity: "common:getMe"
             case .load: "public:getRecordsByUUID"
@@ -222,6 +236,20 @@ enum Komari {
             }
             switch Call(rawValue: try fields.decode(Int.self, forKey: .id)) {
             case .nodes: hosts = try fields.decode([KomariNode].self, forKey: .result)
+            case .liteNodes:
+                struct Item: Decodable {
+                    let node: KomariNode
+                    init(from decoder: Decoder) throws {
+                        node = try KomariNode(from: decoder, backend: .lite)
+                    }
+                }
+                let entries = try fields.decode([String: Item].self, forKey: .result)
+                guard entries.allSatisfy({ $0.key == $0.value.node.server.id }) else { throw PanelError.invalidData }
+                hosts = entries.values.map(\.node).sorted {
+                    if $0.weight != $1.weight { return $0.weight > $1.weight }
+                    if $0.server.name != $1.server.name { return $0.server.name < $1.server.name }
+                    return $0.server.id < $1.server.id
+                }
             case .status: statuses = try fields.decode([String: KomariStatus].self, forKey: .result)
             case .identity: loggedIn = try fields.decode(User.self, forKey: .result).logged_in
             case .load: records = try fields.decode(Records.self, forKey: .result).records ?? []
@@ -249,7 +277,8 @@ enum Komari {
 
     static func dashboard(_ panel: Panel, client: PanelClient) async throws -> Dashboard {
         let signedIn = panel.account != nil
-        let calls: [Call] = signedIn ? [.nodes, .status, .identity] : [.nodes, .status]
+        let inventory: Call = panel.backend == .lite ? .liteNodes : .nodes
+        let calls: [Call] = signedIn ? [inventory, .status, .identity] : [inventory, .status]
         let answers: [Result] = try await client.fetch(request(panel, calls: calls))
         if signedIn, answers.compactMap(\.loggedIn).first != true { throw PanelError.access }
         guard let nodes = answers.compactMap(\.hosts).first,

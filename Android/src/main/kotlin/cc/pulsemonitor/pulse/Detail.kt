@@ -52,6 +52,7 @@ internal fun Detail(
             mutableIntStateOf(if (age < 3500) 1 else if (age < 21000) 6 else 24)
         }
     var time by rememberSaveable(id, date) { mutableStateOf<Double?>(null) }
+    var planExpanded by rememberSaveable(id) { mutableStateOf(false) }
     var selected by rememberSaveable(id, focus) { mutableStateOf(focus?.probe) }
     var showOrigin by rememberSaveable(id, focus) { mutableStateOf(focus?.start != null) }
     var frozen by remember { mutableStateOf<RowData?>(null) }
@@ -267,6 +268,7 @@ internal fun Detail(
                 when (key) {
                     "resources" ->
                         Summary(node, data, dates, cursor, inspect, "plan" in order) {
+                            planExpanded = true
                             scope.launch { list.animateScrollToItem(order.indexOf("plan")) }
                         }
                     "lines" ->
@@ -282,7 +284,7 @@ internal fun Detail(
                             showOrigin = false
                             selected = if (it == selected) null else it
                         }
-                    "plan" -> Subscription(node)
+                    "plan" -> Subscription(node, planExpanded) { planExpanded = !planExpanded }
                     "machine" ->
                         Column(verticalArrangement = Arrangement.spacedBy(13.dp)) {
                             ActivityReadings(node, data, dates, cursor, inspect)

@@ -73,7 +73,8 @@ struct MachinePlan: View {
     private var hasTerms: Bool { plan.expiry != nil || plan.cost != nil }
     private var hasMore: Bool {
         plan.limit != nil || plan.cost != nil || (hasTerms && plan.renews != nil) ||
-            (hasUsage && server.trafficCycle != nil)
+            (hasUsage && server.trafficCycle != nil) || plan.lite?.bandwidth != nil ||
+            plan.lite?.expires != nil || plan.lite?.nextReset != nil || plan.lite?.residual != nil
     }
 
     var body: some View {
@@ -149,11 +150,24 @@ struct MachinePlan: View {
         VStack(alignment: .leading, spacing: 10) {
             if plan.showsTraffic, plan.limit != nil {
                 LabeledContent("计量方式", value: plan.rule)
-                if let day = plan.resetDay, day > 0 {
+                if let day = plan.resetDay, day > 0, plan.lite?.nextReset == nil {
                     LabeledContent("流量重置", value: "每月 \(day) 日")
                 }
                 if let alert = plan.alertPercent {
                     LabeledContent("用量提醒", value: alert == 0 ? "未开启" : Format.percent(alert))
+                }
+            }
+            if let lite = plan.lite {
+                if let bandwidth = lite.bandwidth { LabeledContent("带宽", value: bandwidth) }
+                if let next = lite.nextReset {
+                    LabeledContent("下次重置", value: next.formatted(date: .numeric, time: .shortened))
+                        .accessibilityIdentifier("liteReset")
+                }
+                if let expires = lite.expires {
+                    LabeledContent("到期时刻", value: expires.formatted(date: .numeric, time: .standard))
+                }
+                if let residual = lite.residual {
+                    LabeledContent("剩余价值", value: residual).accessibilityIdentifier("liteResidual")
                 }
             }
             if hasUsage, let cycle = server.trafficCycle {

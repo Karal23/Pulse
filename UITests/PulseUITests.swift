@@ -429,6 +429,22 @@ final class PulseUITests: XCTestCase {
         removePanel()
     }
 
+    func testLiteAutoIdentificationAndTraffic() {
+        launchUnconfigured()
+        enter("lite.test", into: "address")
+        waitFor("connect").tap()
+        XCTAssertEqual(waitFor("allNodes").label, "5/6 台在线")
+        XCTAssertFalse(element("server-node-6").exists)
+        waitFor("server-node-0").tap()
+        waitFor("metric-CPU")
+        XCTAssertEqual(waitFor("route-task_7").label, "广州联通")
+        waitFor("planShortcut").tap()
+        waitFor("liteReset")
+        waitFor("liteResidual")
+        waitFor("BackButton").tap()
+        removePanel()
+    }
+
     func testKomariSecondFactorAndReadOnlyAPIKey() {
         launchUnconfigured()
         enter("k-lock.test", into: "address")

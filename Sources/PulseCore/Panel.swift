@@ -4,12 +4,15 @@ import FoundationNetworking
 #endif
 
 package enum PanelKind: String, Codable, CaseIterable, Sendable {
-    case cf, komari, monitor
+    case cf, komari, monitor, lite
+
+    package var usesKomariRPC: Bool { self == .komari || self == .lite }
 
     package var title: String {
         switch self {
         case .cf: "CF-Server-Monitor"
         case .komari: "Komari"
+        case .lite: "Lite"
         case .monitor: "极简探针"
         }
     }
@@ -99,7 +102,7 @@ package struct Panel: Codable, Equatable, Sendable {
 
     func signedIn(as username: String, token: String, apiKey: Bool = false, expires: Date? = nil) -> Self {
         var panel = self
-        let days: Double = switch backend { case .cf: 7; case .komari: 30; case .monitor: 14 }
+        let days: Double = switch backend { case .cf: 7; case .komari, .lite: 30; case .monitor: 14 }
         let expiry = expires ?? (apiKey ? .distantFuture : Date.now.addingTimeInterval(days * 86_400))
         panel.account = Account(username: username, expires: expiry, token: token, apiKey: apiKey ? true : nil)
         return panel
@@ -134,15 +137,15 @@ package struct Panel: Codable, Equatable, Sendable {
         var request = URLRequest(url: parts.url!, timeoutInterval: 15)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue(userAgent ?? Self.defaultUserAgent, forHTTPHeaderField: "User-Agent")
-        if webSocket && backend == .komari {
-            // Komari checks the page origin against Host before upgrading.
+        if (webSocket && backend.usesKomariRPC) || backend == .lite {
+            // Lite also validates the origin of authenticated HTTP requests.
             request.setValue(origin, forHTTPHeaderField: "Origin")
         }
         if let account, account.expires > .now {
             if backend == .cf || account.usesAPIKey {
                 request.setValue("Bearer " + account.token, forHTTPHeaderField: "Authorization")
             } else {
-                let cookie = backend == .komari ? "session_token" : "monitor_session"
+                let cookie = backend.usesKomariRPC ? "session_token" : "monitor_session"
                 request.setValue(cookie + "=" + account.token, forHTTPHeaderField: "Cookie")
             }
         }

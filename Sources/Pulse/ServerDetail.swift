@@ -79,7 +79,7 @@ struct ServerDetail: View {
     private func allowsWeek(_ server: Server) -> Bool {
         switch server.backend {
         case .monitor: (server.historyDays ?? 0) >= 7
-        case .komari: true
+        case .komari, .lite: true
         case .cf:
             if let site = monitor.context(for: server)?.panel { site.account != nil || !site.password.isEmpty }
             else { false }

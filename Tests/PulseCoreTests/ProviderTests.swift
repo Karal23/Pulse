@@ -45,6 +45,17 @@ private let komariInventory = #"""
 ]}]
 """#
 
+private let liteInventory = #"""
+[{"id":2,"result":{"a":{"client":"a","time":"2026-12-12T12:00:00Z","online":true,
+ "net_total_up":324,"net_total_down":427,"ping":{"12":{"name":"West","latest":-1,"loss":100}}}}},
+ {"id":6,"result":{"b":{"uuid":"b","name":"Ace","weight":1},
+ "a":{"uuid":"a","name":"Zephyr","region":"🇨🇦","region_override":"🇯🇵","weight":8,
+ "traffic_limit":1073741824,"traffic_limit_type":"up","traffic_reset_day":0,
+ "effective_traffic_limit":2147483648,"effective_traffic_type":"max","bandwidth":"1 Gbps",
+ "expired_at":"2028-04-08T09:28:09+08:00","traffic_reset_at":"2028-04-01T00:00:00+08:00",
+ "remaining_value":"3.2500","remaining_value_currency":"USD"}}}]
+"""#
+
 private let komariSamples = #"""
 [{"id":5,"result":{"tasks":[{"id":99,"name":"North","loss":33.3333}],
 "records":[{"task_id":99,"time":"2023-11-14T22:14:15Z","value":25},
@@ -66,7 +77,21 @@ private final class ProviderStub: URLProtocol {
         switch (url.host, url.path) {
         case ("cf.test", "/api/servers"): response = #"{"servers":[]}"#
         case ("komari.test", "/api/servers"): response = "<html></html>"
-        case ("komari.test", "/api/me"), ("bad.test", "/api/me"), ("gone.test", "/api/me"):
+        case ("lite.test", "/api/version"):
+            response = #"{"data":{"version":"2.4.0","deployment":"linux"}}"#
+        case ("lite.test", "/api/login"):
+            code = 401
+            response = #"{"message":"2FA code is required"}"#
+        case ("lite.test", "/api/rpc2"):
+            let payload = String(decoding: request.httpBody ?? Data(), as: UTF8.self)
+            if request.value(forHTTPHeaderField: "Origin") != "https://lite.test" { code = 403 }
+            else if payload.contains("common:getNodes\"") && payload.contains("common:getNodesLatestStatus") {
+                response = liteInventory
+            } else if payload.contains("common:getMe") {
+                let key = request.value(forHTTPHeaderField: "Authorization") == "Bearer fixture"
+                response = #"{"id":3,"result":{"logged_in":\#(key)}}"#
+            } else { code = 400 }
+        case ("lite.test", "/api/me"), ("komari.test", "/api/me"), ("bad.test", "/api/me"), ("gone.test", "/api/me"):
             response = #"{"username":"Guest","logged_in":false}"#
         case ("hub.test", "/api/me"):
             response = #"{"public_page":true,"authed":false,"history_days":3}"#
@@ -130,6 +155,42 @@ private func transport() -> PanelClient {
     await #expect(throws: PanelError.missing) {
         try await client.identify(Panel(address: "absent.test"), forLogin: false)
     }
+}
+
+@Test func liteIdentifiesTheServiceBeforeLoginAndSeparatesTemporaryAllowance() async throws {
+    let client = transport()
+    let input = try Panel(address: "lite.test")
+    for signingIn in [true, false] {
+        let (kind, first) = try await client.identify(input, forLogin: signingIn)
+        #expect(kind.backend == .lite && first == nil)
+    }
+    let lite = try Panel(address: "lite.test", backend: .lite)
+    let dashboard = try await client.dashboard(lite)
+    #expect(dashboard.servers.map(\.id) == ["a", "b"])
+    let host = try #require(dashboard.servers.first)
+    #expect(host.backend == .lite && host.region == "JP")
+    #expect(host.plan.method == .max && host.allowance?.remaining == 2_147_483_221)
+    #expect(host.plan.lite?.residual == "USD 3.25")
+    #expect(host.plan.lite?.nextReset == ServicePlan.parse("2028-04-01"))
+    #expect(host.plan.lite?.bandwidth == "1 Gbps")
+    let route = try #require(host.metrics.activeProbes.first)
+    #expect(host.metrics.value(.loss(route)) == 100 && host.metrics.value(.ping(route)) == nil)
+    let initial = NodeSettings(host)
+    #expect(initial.limit == "1" && initial.method == .ul && initial.resetDay == 0)
+    var updated = initial
+    updated.expiry = ServicePlan.parse("2028-04-09")
+    updated.resetDay = 31
+    let patch = try updated.patch(from: initial, backend: .lite)
+    #expect(patch["expired_at"] as? String == "2028-04-09T01:28:09Z")
+    #expect(patch["traffic_reset_day"] as? Int == 31)
+    #expect(patch.count == 2)
+    #expect(NodeSettings(dashboard.servers[1]).limit.isEmpty)
+    await #expect(throws: AdminError.input("请输入两步验证码。")) {
+        try await client.login(lite, username: "Tester", password: "fixture")
+    }
+    let keyed = try await client.login(lite, username: "", password: "fixture", apiKey: true)
+    #expect(keyed.account?.usesAPIKey == true)
+    #expect(NodeManager(client: client, panel: keyed) == nil)
 }
 
 @Test func normalizeKomariLiveHistoryAndTimeouts() async throws {

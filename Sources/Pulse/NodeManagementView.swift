@@ -176,10 +176,13 @@ private struct NodeEditor: View {
                         Text("仅下载").tag(TrafficMethod.dl)
                         Text("仅上传").tag(TrafficMethod.ul)
                         Text("取较大值").tag(TrafficMethod.max)
-                        if panel.backend == .komari { Text("取较小值").tag(TrafficMethod.min) }
+                        if panel.backend.usesKomariRPC { Text("取较小值").tag(TrafficMethod.min) }
                     }
                     if panel.backend == .monitor {
                         Stepper("每月 \(draft.resetDay) 日重置", value: $draft.resetDay, in: 1...31)
+                    } else if panel.backend == .lite {
+                        Stepper(draft.resetDay == 0 ? "不重置" : "每月 \(draft.resetDay) 日重置",
+                                value: $draft.resetDay, in: 0...31)
                     }
                     Toggle("设置到期日", isOn: Binding(get: { draft.expiry != nil }, set: {
                         draft.expiry = $0 ? server.plan.configuredExpiry ?? ServicePlan.calendar.startOfDay(for: .now) : nil
@@ -192,7 +195,7 @@ private struct NodeEditor: View {
                     }
                     InputRow(name: "价格", value: $draft.price, keyboard: .decimalPad)
                     InputRow(name: "货币", value: $draft.currency, hint: panel.backend == .monitor ? "CNY" : "¥")
-                    if panel.backend == .komari { Toggle("自动续期", isOn: $draft.renews) }
+                    if panel.backend.usesKomariRPC { Toggle("自动续期", isOn: $draft.renews) }
                 }
             }
             .confirmationDialog("允许访客查看这台服务器？", isPresented: $exposing, titleVisibility: .visible) {
@@ -228,7 +231,7 @@ private struct SiteEditor: View {
                     } footer: {
                         Text("影响所有客户端。关闭后，只有登录用户才能读取面板。")
                     }
-                    if panel.backend == .komari {
+                    if panel.backend.usesKomariRPC {
                         InputRow(name: "两步验证码", value: $code, hint: "启用时填写", keyboard: .numberPad)
                     }
                 } else if let issue {

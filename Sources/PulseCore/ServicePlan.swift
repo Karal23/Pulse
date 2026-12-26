@@ -22,6 +22,7 @@ package struct ServicePlan: Equatable, Sendable {
     // may roll over at a different time of day from the device.
     package private(set) var configuredExpiry: Date?
     package private(set) var price: String?
+    package private(set) var lite: LiteInfo?
     package let currency: String?
     package let cycle: String?
     package let renews: Bool?
@@ -57,7 +58,8 @@ package struct ServicePlan: Equatable, Sendable {
 
     init(expiry: Date?, price: Double?, currency: String?, cycle: String?, renews: Bool? = nil,
          limit: Double?, method: TrafficMethod, resetDay: Int? = nil, base: Int? = nil,
-         billed: Double? = nil, configuredExpiry: Date? = nil) {
+         billed: Double? = nil, configuredExpiry: Date? = nil, lite: LiteInfo? = nil) {
+        self.lite = lite
         self.expiry = expiry.map(Self.calendar.startOfDay(for:))
         self.configuredExpiry = configuredExpiry ?? self.expiry
         if let price, price.isFinite, price > 0 {

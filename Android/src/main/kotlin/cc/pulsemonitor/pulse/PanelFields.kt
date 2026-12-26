@@ -42,7 +42,7 @@ internal fun DeleteServer(
                     maxLines = Int.MAX_VALUE,
                 )
                 Label("可能同时删除历史记录，无法撤销。", 16, maxLines = 5)
-                if (model.selected?.str("backend") == "komari")
+                if (model.selected?.str("backend") in listOf("komari", "lite"))
                     Tile { draft.Input("code", "两步验证码", "如需", KeyboardType.Password) }
             }
         },

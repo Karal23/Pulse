@@ -15,7 +15,7 @@ extension PanelClient {
         switch panel.backend {
         case .cf:
             return try await AdminClient.login(client: self, panel: signedOut, username: name, password: password)
-        case .komari:
+        case .komari, .lite:
             if apiKey {
                 let key = password.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !key.isEmpty, key.utf8.allSatisfy({ (33...126).contains($0) }) else {
@@ -41,8 +41,12 @@ extension PanelClient {
         request.httpBody = try JSONEncoder().encode(body)
         let (data, http) = try await response(for: request)
         if http.statusCode == 401 {
-            struct Issue: Decodable { let requires_2fa: Bool? }
-            if (try? JSONDecoder().decode(Issue.self, from: data))?.requires_2fa == true {
+            struct Issue: Decodable { let requires_2fa: Bool?; let message: String? }
+            let issue = try? JSONDecoder().decode(Issue.self, from: data)
+            if panel.backend == .lite, issue?.message?.localizedCaseInsensitiveContains("2fa") == true {
+                throw AdminError.input("请输入两步验证码。")
+            }
+            if issue?.requires_2fa == true {
                 throw AdminError.input("请输入两步验证码或恢复码。")
             }
             if panel.backend == .monitor { throw AdminError.input("应急密码有误。") }
@@ -64,7 +68,7 @@ extension PanelClient {
         guard let account = panel.account, !account.usesAPIKey else { return }
         switch panel.backend {
         case .cf: try await AdminClient(client: self, panel: panel)?.logout()
-        case .komari:
+        case .komari, .lite:
             // Komari clears the cookie and redirects to its home page. Never follow it.
             do { _ = try await response(for: panel.request("logout")) }
             catch PanelError.redirect { return }

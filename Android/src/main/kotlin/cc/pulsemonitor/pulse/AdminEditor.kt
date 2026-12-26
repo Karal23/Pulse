@@ -174,6 +174,7 @@ internal fun AdminEditor(
     val p = ink
     val cf = model.selected?.str("backend") == "cf"
     val hub = model.selected?.str("backend") == "monitor"
+    val lite = model.selected?.str("backend") == "lite"
     val adding = op == "addNode"
     val site = op == "saveSite"
     val assigning = op == "saveAssignments"
@@ -348,12 +349,12 @@ internal fun AdminEditor(
                                     )
                                 if (!hub && !cf) methods["min"] = "取较小值"
                                 Choice("method", "计量方式", methods)
-                                if (cf || hub) {
+                                if (cf || hub || lite) {
                                     Rule(18)
                                     Choice(
                                         "resetDay",
                                         "每月重置",
-                                        ((if (cf) 0 else 1)..31).associate {
+                                        ((if (cf || lite) 0 else 1)..31).associate {
                                             it.toString() to if (it == 0) "不重置" else "$it 日"
                                         },
                                     )

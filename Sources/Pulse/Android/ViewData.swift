@@ -72,7 +72,7 @@ import PulseCore
                 row["week"] = switch panel.backend {
                 case .cf: panel.account != nil || !panel.password.isEmpty
                 case .monitor: (server.historyDays ?? 0) >= 7
-                case .komari: true
+                case .komari, .lite: true
                 }
             }
             let lines = probes[server.id] ?? []
@@ -140,6 +140,12 @@ import PulseCore
         row["price"] = plan.price
         row["cycle"] = plan.cycle
         row["currency"] = plan.currency
+        if let lite = plan.lite {
+            row["bandwidth"] = lite.bandwidth
+            row["resetAt"] = lite.nextReset?.timeIntervalSince1970
+            row["expiresAt"] = lite.expires?.timeIntervalSince1970
+            row["residual"] = lite.residual
+        }
         if plan.showsTraffic {
             row["todayReceived"] = server.todayReceived
             row["todaySent"] = server.todaySent

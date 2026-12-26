@@ -29,6 +29,7 @@ internal val backends =
         "cf" to "CF-Server-Monitor",
         "komari" to "Komari",
         "monitor" to "极简探针",
+        "lite" to "Lite",
     )
 internal val modes = listOf("跟随系统", "浅色", "深色")
 
@@ -166,6 +167,7 @@ internal fun Connect(
         ThemePage(model) { themes = false }
         return
     }
+    val usesRPC = kind == "komari" || kind == "lite"
     val showSecret = kind == "" || kind == "cf"
     val canSubmit = address.isNotBlank() && !model.busy
     val density = LocalDensity.current
@@ -221,8 +223,8 @@ internal fun Connect(
             )
             Spacer(Modifier.height(7.dp))
             Label(
-                "CF-Server-Monitor · Komari · 极简探针",
-                if (this@BoxWithConstraints.maxWidth.value / density.fontScale < 315) 15 else 17,
+                "CF-Server-Monitor · Komari · 极简探针 · Lite",
+                if (this@BoxWithConstraints.maxWidth.value / density.fontScale < 340) 14 else 15,
                 p.muted,
                 modifier = Modifier.padding(horizontal = 14.dp),
                 maxLines = 2,
@@ -313,13 +315,13 @@ internal fun Connect(
                             credential = it
                             model.issue = ""
                         }
-                        if ((kind == "komari" || kind.isEmpty()) && !apiKey) {
+                        if ((usesRPC || kind.isEmpty()) && !apiKey) {
                             Rule(54)
                             Entry(code, "两步验证码（按需填写）", "clock", input = KeyboardType.Number) {
                                 code = it
                             }
                         }
-                        if (kind == "komari") {
+                        if (usesRPC) {
                             Rule(54)
                             Row(
                                 Modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -342,7 +344,7 @@ internal fun Connect(
                 ) {
                     Label(
                         if (showSecret) "CF 可用只读口令"
-                        else if (kind == "komari") "支持两步验证和 API Key" else "私有面板可用应急密码",
+                        else if (usesRPC) "支持两步验证和 API Key" else "私有面板可用应急密码",
                         13,
                         p.muted,
                         modifier = Modifier.weight(1f),

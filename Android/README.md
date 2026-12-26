@@ -4,12 +4,12 @@
 
 ## 可以体验什么
 
-- 自行添加 CF-Server-Monitor、Komari、极简探针，切换访客与登录身份，或在「全部面板」汇总。面板凭据单独存储，使用 Android Keystore 保护本机密钥。
+- 自行添加 CF-Server-Monitor、Komari、极简探针和 [Lite 2.4.0](https://github.com/nuomiiiii/Lite/releases/tag/2.4.0)，切换访客与登录身份，或在「全部面板」汇总。面板凭据单独存储，使用 Android Keystore 保护本机密钥。
 - 在总览查看流量、到期和需要关注的主机。按指标对比服务器，从线路页选中时段后进入单机，查看同一时刻的延迟、丢包、CPU、内存和网速。具体数据取决于面板与访问权限。
 - 「外观」和设置中提供[主题与布局](../Themes/README.md)，直接粘贴 GitHub 公开仓库地址即可导入。也可以和 iOS 实验版交换本地主题文件。
 - 登录有管理权限的单个面板后，可编辑站点、添加和编辑服务器，或在服务器行末菜单中确认删除。访客和「全部面板」不显示管理入口。保存会实际修改所连接的面板，请优先使用测试环境。
 - CF 支持服务器排序、Cloudflare 用量、上报时段、探测地址、流量与到期提醒、离线及资源告警。通知沿用站点已有渠道，App 只显示渠道和访问保护状态，不提供通知密钥及只读口令的修改入口。
-- Komari 和极简探针支持给单台服务器分配或取消面板中已有的探测任务。
+- Komari、Lite 和极简探针支持给单台服务器分配或取消面板中已有的探测任务。
 
 当前已在 Android API 36 的 x86_64 隔离模拟器上验证主要界面与测试数据。arm64 已交叉编译，尚未在实体手机上验收。已发布 iOS 版的线上验证结果不能直接视为 Android 的兼容性承诺。
 
@@ -38,6 +38,7 @@ cd Android
 | --- | --- |
 | `fleet.test` | CF 六台服务器，含线路、流量与到期记录 |
 | `komari.test` | Komari 监控数据 |
+| `lite.test` | Lite 监控数据、线路、重置与续费信息 |
 | `hub.test` | 极简探针监控数据 |
 | `forty.test` | 长列表与分组 |
 | `change.test` | 告警变化和滚动位置 |
@@ -46,4 +47,4 @@ cd Android
 
 ## 两端如何共享代码
 
-[PulseCore](../Sources/PulseCore/) 和 [Monitor](../Sources/Pulse/Monitor.swift) 负责三种探针协议、鉴权、实时数据、刷新与统计。[Android 适配层](../Sources/Pulse/Android/) 通过 JNI 向 Kotlin 提供页面所需的数据。主题导入、预览与导出使用独立的校验入口，不会读取面板配置。两种构建都使用优化后的 Swift 库，只有调试构建为 Swift 打开演示数据。
+[PulseCore](../Sources/PulseCore/) 和 [Monitor](../Sources/Pulse/Monitor.swift) 负责四种探针协议、鉴权、实时数据、刷新与统计。[Android 适配层](../Sources/Pulse/Android/) 通过 JNI 向 Kotlin 提供页面所需的数据。主题导入、预览与导出使用独立的校验入口，不会读取面板配置。两种构建都使用优化后的 Swift 库，只有调试构建为 Swift 打开演示数据。

@@ -42,7 +42,12 @@ package struct PanelClient: Sendable {
         if response.statusCode == 200 {
             hub = try? JSONDecoder().decode(HubProfile.self, from: data)
             if hub != nil { kind = .monitor }
-            else if (try? JSONDecoder().decode(KomariIdentity.self, from: data)) != nil { kind = .komari }
+            else if (try? JSONDecoder().decode(KomariIdentity.self, from: data)) != nil {
+                // Both return the same guest profile, even on private panels.
+                // Only probe the public version once, before saving the kind.
+                let (version, http) = try await self.response(for: panel.request("version"))
+                kind = http.statusCode == 200 && LiteInfo.matches(version) ? .lite : .komari
+            }
         }
         if let kind {
             let destination = try panel.updating(address: panel.url.absoluteString, password: "",
@@ -60,7 +65,7 @@ package struct PanelClient: Sendable {
     package func dashboard(_ panel: Panel, retention: Int? = nil) async throws -> Dashboard {
         switch panel.backend {
         case .cf: return try await fetch(panel.request("servers"))
-        case .komari: return try await Komari.dashboard(panel, client: self)
+        case .komari, .lite: return try await Komari.dashboard(panel, client: self)
         case .monitor:
             var days = retention
             if days == nil {
@@ -81,7 +86,7 @@ package struct PanelClient: Sendable {
         case .cf:
             let config: Configuration = try await fetch(panel.request("config"))
             return config.authorization
-        case .komari: return try await Komari.authenticated(panel, client: self)
+        case .komari, .lite: return try await Komari.authenticated(panel, client: self)
         case .monitor:
             let profile: HubProfile = try await fetch(panel.request("me"))
             return profile.authed
@@ -91,7 +96,7 @@ package struct PanelClient: Sendable {
     package func lines(_ panel: Panel, id: String) async throws -> ProbeHistory {
         switch panel.backend {
         case .cf: throw PanelError.historyUnavailable
-        case .komari: return try await Komari.lines(panel, id: id, client: self)
+        case .komari, .lite: return try await Komari.lines(panel, id: id, client: self)
         case .monitor:
             let rows: HubHistory = try await fetch(HubHistory.request(panel, id: id, period: .hour, onlyLines: true))
             return rows.lines
@@ -105,7 +110,7 @@ package struct PanelClient: Sendable {
 
     func series(_ panel: Panel, id: String, period: Period, capacities: Measurements?) async throws -> HistorySeries {
         switch panel.backend {
-        case .komari:
+        case .komari, .lite:
             return try await Komari.history(panel, id: id, period: period, capacities: capacities, client: self)
         case .monitor:
             let rows: HubHistory = try await fetch(HubHistory.request(panel, id: id, period: period, onlyLines: false))
@@ -170,7 +175,7 @@ package struct PanelClient: Sendable {
 
     package func listen(_ panel: Panel, ids: [String], retention: Int?,
                         receive: @Sendable (LiveUpdate) async -> Void) async throws {
-        let endpoint = panel.backend == .komari ? "rpc2" : "ws"
+        let endpoint = panel.backend.usesKomariRPC ? "rpc2" : "ws"
         let socket = session.webSocketTask(with: panel.request(endpoint, webSocket: true))
         socket.resume()
         defer { socket.cancel(with: .goingAway, reason: nil) }
@@ -179,7 +184,7 @@ package struct PanelClient: Sendable {
                 try await socket.send(.string(Subscription.encode(ids)))
             }
             while !Task.isCancelled {
-                if panel.backend == .komari {
+                if panel.backend.usesKomariRPC {
                     try await socket.send(.string(Komari.statusRequest()))
                 }
                 let data: Data
@@ -192,7 +197,7 @@ package struct PanelClient: Sendable {
                                                      authenticated: panel.account != nil, retention: retention) {
                     await receive(change)
                 }
-                if panel.backend == .komari { try await Task.sleep(for: .seconds(3)) }
+                if panel.backend.usesKomariRPC { try await Task.sleep(for: .seconds(3)) }
             }
         } onCancel: {
             socket.cancel(with: .goingAway, reason: nil)
@@ -211,7 +216,7 @@ package enum LiveUpdate: Sendable {
             let event = try JSONDecoder().decode(LiveEvent.self, from: data)
             guard event.type == "batchUpdate", let reports = event.updates else { return nil }
             return .reports(reports)
-        case .komari: return .status(try Komari.live(data))
+        case .komari, .lite: return .status(try Komari.live(data))
         case .monitor:
             let snapshot = try JSONDecoder().decode(HubSnapshot.self, from: data)
             return .snapshot(try snapshot.dashboard(authenticated: authenticated, historyDays: retention))

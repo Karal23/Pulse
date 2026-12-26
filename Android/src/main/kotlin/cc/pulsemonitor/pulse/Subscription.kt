@@ -3,7 +3,6 @@ package cc.pulsemonitor.pulse
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.*
@@ -40,10 +39,14 @@ private val cycles =
 private fun RowData.terms(): List<Pair<String, String?>> = buildList {
     if (flag("traffic") && has("limit")) {
         add("计量方式" to methods[str("method")])
-        if (optInt("reset", 0) > 0) add("流量重置" to "每月 ${optInt("reset")} 日")
+        if (!has("resetAt") && optInt("reset", 0) > 0) add("流量重置" to "每月 ${optInt("reset")} 日")
         if (has("alertPercent"))
             add("用量提醒" to if (num("alertPercent") == 0.0) "未开启" else percent(num("alertPercent")))
     }
+    if (has("bandwidth")) add("带宽" to str("bandwidth"))
+    if (has("resetAt")) add("下次重置" to timeText(num("resetAt"), "yyyy/M/d HH:mm"))
+    if (has("expiresAt")) add("到期时刻" to timeText(num("expiresAt"), "yyyy/M/d HH:mm:ss"))
+    if (has("residual")) add("剩余价值" to str("residual"))
     if (flag("traffic")) {
         cycles[str("cycleMode")]?.let {
             add("流量周期" to it + if (flag("calibrated")) " · 已校准" else "")
@@ -66,9 +69,8 @@ private fun RowData.terms(): List<Pair<String, String?>> = buildList {
 }
 
 @Composable
-internal fun Subscription(node: RowData) {
+internal fun Subscription(node: RowData, expanded: Boolean, toggle: () -> Unit) {
     val p = ink
-    var expanded by rememberSaveable { mutableStateOf(false) }
     val terms = remember(node) { node.terms() }
     val period = if (node.str("kind") == "CF-Server-Monitor") "本月" else "本期"
     val stacked = LocalDensity.current.fontScale > 1.18f
@@ -78,9 +80,7 @@ internal fun Subscription(node: RowData) {
             verticalArrangement = Arrangement.spacedBy(11.dp),
         ) {
             Row(
-                Modifier.fillMaxWidth().heightIn(min = 44.dp).press(terms.isNotEmpty()) {
-                    expanded = !expanded
-                },
+                Modifier.fillMaxWidth().heightIn(min = 44.dp).press(terms.isNotEmpty(), toggle),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(9.dp),
             ) {

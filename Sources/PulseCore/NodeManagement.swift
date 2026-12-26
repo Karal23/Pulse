@@ -16,6 +16,7 @@ package struct NodeSettings: Equatable, Sendable {
     package var currency: String
     package var renews: Bool
     package let base: Int
+    private let expiryInstant: Date?
 
     package init(_ server: Server) {
         name = server.name
@@ -24,11 +25,14 @@ package struct NodeSettings: Equatable, Sendable {
         hidden = server.isHidden ?? false
         base = server.plan.trafficBase
         let unit = Double(base * base * base)
-        limit = server.plan.limit.map { ($0 / unit).formatted(.number.locale(Locale(identifier: "en_US_POSIX"))
+        let lite = server.plan.lite
+        let quota = lite == nil ? server.plan.limit : lite?.baseLimit
+        limit = quota.map { ($0 / unit).formatted(.number.locale(Locale(identifier: "en_US_POSIX"))
             .grouping(.never).precision(.fractionLength(0...8))) } ?? ""
-        method = server.plan.method
+        method = lite?.baseMethod ?? server.plan.method
+        expiryInstant = lite?.expires
         expiry = server.plan.configuredExpiry
-        resetDay = server.plan.resetDay ?? 1
+        resetDay = server.plan.resetDay ?? (lite == nil ? 1 : 0)
         price = server.plan.price ?? ""
         currency = server.plan.currency ?? ""
         renews = server.plan.renews ?? false
@@ -83,8 +87,8 @@ package struct NodeSettings: Equatable, Sendable {
             guard let exact = Int64(exactly: bytes.rounded()) else { throw AdminError.input("流量限额过大。") }
             fields["traffic_limit"] = exact
         }
-        if hub && resetDay != original.resetDay {
-            guard (1...31).contains(resetDay) else { throw AdminError.rejected }
+        if (hub || backend == .lite) && resetDay != original.resetDay {
+            guard ((hub ? 1 : 0)...31).contains(resetDay) else { throw AdminError.rejected }
             fields["traffic_reset_day"] = resetDay
         }
         if !hub && renews != original.renews { fields["auto_renewal"] = renews }
@@ -103,6 +107,9 @@ package struct NodeSettings: Equatable, Sendable {
                 if hub {
                     let parts = calendar.dateComponents([.year, .month, .day], from: expiry)
                     fields[key] = String(format: "%04d-%02d-%02d", parts.year!, parts.month!, parts.day!)
+                } else if backend == .lite, let instant = original.expiryInstant {
+                    let offset = instant.timeIntervalSince(calendar.startOfDay(for: instant))
+                    fields[key] = calendar.startOfDay(for: expiry).addingTimeInterval(offset).ISO8601Format()
                 } else {
                     fields[key] = calendar.startOfDay(for: expiry).ISO8601Format()
                 }

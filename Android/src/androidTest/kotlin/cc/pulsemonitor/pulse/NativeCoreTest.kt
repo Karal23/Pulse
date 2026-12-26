@@ -351,6 +351,24 @@ class NativeCoreTest {
             assertEquals("生产组", request("manage", kSession).rows("managed").first().str("group"))
             assertTrue(request("site", kSession).getJSONObject("site").str("name").isNotEmpty())
             checkPanelTasks(kSession, "111111")
+            val lite = connect("lite.test")
+            val visible = lite.rows("servers")
+            assertEquals(6, visible.size)
+            assertEquals(5, visible.count { it.flag("online") })
+            assertTrue(visible.all { it.str("kind") == "Lite" })
+            assertEquals("TW", visible.first().str("region"))
+            assertEquals("USD 3.25", visible.first().str("residual"))
+            val liteLogin =
+                connect(
+                    "lite-lock.test",
+                    "login" to "true",
+                    "user" to "operator",
+                    "credential" to "sample",
+                    "code" to "111111",
+                )
+            assertTrue(liteLogin.flag("manager"))
+            assertEquals(7, liteLogin.rows("servers").size)
+            checkPanelTasks("session" to liteLogin.str("session"), "111111")
             val lockedHub =
                 connect(
                     "hub-lock.test",

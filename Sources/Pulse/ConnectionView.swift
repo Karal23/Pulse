@@ -100,10 +100,11 @@ struct ConnectionView: View {
                         .font(.system(.largeTitle, design: .rounded, weight: .bold))
                         .fontWidth(.expanded)
                         .accessibilityAddTraits(.isHeader)
-                    Text("CF-Server-Monitor · Komari · 极简探针")
-                        .font(.body)
+                    Text("CF-Server-Monitor · Komari · 极简探针 · Lite")
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
+                        .minimumScaleFactor(0.9)
                         .padding(.top, 7)
                     VStack(spacing: 9) {
                         VStack(spacing: 0) {
