@@ -8,7 +8,7 @@ Pulse 是一款原生 iPhone 服务器监控客户端。把 CF-Server-Monitor、
 
 ## 面板兼容性
 
-下表是 **Pulse 6.0.0 实际连接验证过的面板服务端版本**。Pulse 直接访问面板 API。服务器上安装的采集 Agent 另有版本号。
+下表是 **Pulse 6.0.0 实际连接验证过的面板服务端版本**。Pulse 直接访问面板 API，6.0.1 仅修正图标打包。服务器上安装的采集 Agent 另有版本号。
 
 | 面板 | 已验证版本 | 私有面板的访问方式 |
 | --- | --- | --- |
@@ -71,6 +71,7 @@ CF 的实测环境基于上述版本做过定制，线上验证限于访客读�
 ```bash
 swift test
 xtool dev build -c release --ipa
+python3 Scripts/check-icons.py xtool/Pulse.ipa
 ```
 
 未签名的 arm64 安装包位于 `xtool/Pulse.ipa`。[构建环境与模拟器说明](docs/guide.md#构建)

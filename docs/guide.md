@@ -2,7 +2,7 @@
 
 [返回项目首页](../README.md) · [下载最新版本](https://github.com/Karal23/Pulse/releases/latest)
 
-Pulse 是一款使用 SwiftUI 和 Swift Charts 开发的原生 iPhone 客户端，支持 iOS 26.0 及以上版本。发布包为未签名 IPA，请自行签名后安装。下文适用于 Pulse 6.0.0。5.x 仅支持 CF-Server-Monitor。
+Pulse 是一款使用 SwiftUI 和 Swift Charts 开发的原生 iPhone 客户端，支持 iOS 26.0 及以上版本。发布包为未签名 IPA，请自行签名后安装。下文适用于 Pulse 6.0.x。5.x 仅支持 CF-Server-Monitor。
 
 ## 开始使用
 
@@ -121,9 +121,12 @@ Pulse 是一款使用 SwiftUI 和 Swift Charts 开发的原生 iPhone 客户端�
 swift package dump-package >/dev/null
 swift test
 xtool dev build -c release --ipa
+python3 Scripts/check-icons.py xtool/Pulse.ipa
 ```
 
 输出为未签名的 arm64 iPhoneOS 包 `xtool/Pulse.ipa`，默认包标识为 `cc.pulsemonitor.Pulse`。签名时请确保应用可以访问自身的钥匙串。更新时请沿用相同的签名团队、包标识与钥匙串访问权限。
+
+图标检查会读取 IPA 内的主图标声明、文件名与 PNG 尺寸。更换原图 `Resources/AppIcon.png` 时，同步更新 `Resources/Icons` 下 20、29、40、60 点的 @2x 和 @3x 文件。发布前对最终分发的 IPA 再运行一次检查。
 
 GitHub Release 中的 IPA 已移除包含本地路径的调试符号并重新压缩。下载同一版本的 `SHA256SUMS` 和 IPA 后，可在下载目录运行 `sha256sum -c SHA256SUMS` 核对签名前的文件。自行构建或重新签名后的文件哈希会不同。
 

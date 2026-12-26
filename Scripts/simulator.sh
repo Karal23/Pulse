@@ -5,6 +5,7 @@ run="${1:?Pass the temporary directory printed by ui_evidence.py begin pulse}"
 test -f "$run/.ui-review.json"
 swift package dump-package >/dev/null
 xtool dev build -c debug --triple arm64-apple-ios26.0-simulator
+python3 Scripts/check-icons.py xtool/Pulse.app
 app="$run/Pulse.app"
 mkdir -p "$app"
 cp -a xtool/Pulse.app/. "$app/"

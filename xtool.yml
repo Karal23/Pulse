@@ -1,4 +1,13 @@
 version: 1
 bundleID: cc.pulsemonitor.Pulse
 infoPath: Resources/Info.plist
-iconPath: Resources/AppIcon.png
+resources:
+  - Resources/AppIcon.png
+  - Resources/Icons/AppIcon20x20@2x.png
+  - Resources/Icons/AppIcon20x20@3x.png
+  - Resources/Icons/AppIcon29x29@2x.png
+  - Resources/Icons/AppIcon29x29@3x.png
+  - Resources/Icons/AppIcon40x40@2x.png
+  - Resources/Icons/AppIcon40x40@3x.png
+  - Resources/Icons/AppIcon60x60@2x.png
+  - Resources/Icons/AppIcon60x60@3x.png
