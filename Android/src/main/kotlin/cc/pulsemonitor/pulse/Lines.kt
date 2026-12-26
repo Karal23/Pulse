@@ -1,0 +1,443 @@
+package cc.pulsemonitor.pulse
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.geometry.*
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.style.*
+import androidx.compose.ui.unit.*
+import androidx.lifecycle.repeatOnLifecycle
+import kotlin.math.*
+import kotlinx.coroutines.delay
+
+internal data class LineFocus(
+    val probe: String,
+    val start: Double?,
+    val duration: Double,
+    val latency: Double? = null,
+    val loss: Double? = null,
+) {
+    val range
+        get() =
+            if (start == null) ""
+            else timeText(start, "HH:mm") + " – " + timeText(start + duration, "HH:mm")
+}
+
+internal data class LineSelection(val snapshot: RowData, val index: Int)
+
+internal fun RowData.reading(key: String, cursor: Int?): Double? =
+    if (cursor == null) num(key) else series(key + "History").getOrNull(cursor)
+
+@Composable
+internal fun Lines(
+    model: PulseModel,
+    query: String,
+    list: LazyListState,
+    selected: LineSelection?,
+    refresh: Int,
+    choose: (LineSelection?) -> Unit,
+    open: (RowData, LineFocus) -> Unit,
+) {
+    val p = ink
+    val live = model.state
+    val data = selected?.snapshot ?: live
+    val cursor = selected?.index
+    val haptics = LocalHapticFeedback.current
+    fun select(index: Int?) {
+        if (index == cursor) return
+        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        choose(index?.let { LineSelection(data, it) })
+    }
+    val all =
+        remember(data, query) {
+            data.rows("servers").filter {
+                (it.str("name") +
+                        it.subtitle() +
+                        it.rows("lines").joinToString { line -> line.str("label") })
+                    .contains(query, true)
+            }
+        }
+    val order =
+        remember(all.map { it.str("id") }.toSet(), refresh) {
+            all.associate { node ->
+                node.str("id") to
+                    when {
+                        !node.flag("online") -> 5
+                        node.hasLoss() -> 0
+                        node.rising() -> 1
+                        node.rows("lines").isEmpty() -> 4
+                        node.rows("lines").any { line ->
+                            line.series("lossHistory").any { (it ?: 0.0) > 0 }
+                        } -> 2
+                        else -> 3
+                    }
+            }
+        }
+    val hosts = remember(all, order) { all.sortedBy { order[it.str("id")] } }
+    val lines = remember(all) { all.flatMap { it.rows("lines") } }
+    val dates = data.series("intervals")
+    val start = cursor?.let { dates.getOrNull(it) }
+    val duration = data.num("intervalSeconds") ?: 0.0
+    val range =
+        if (start == null) ""
+        else
+            timeText(start, if (duration * dates.size > 86400) "M/d HH:mm" else "HH:mm") +
+                " – " +
+                timeText(start + duration, "HH:mm")
+    val loss = hosts.associateWith { host ->
+        host.rows("lines").count {
+            (cursor != null || host.flag("online") && it.flag("active")) &&
+                (it.reading("loss", cursor) ?: 0.0) > 0
+        }
+    }
+    val affected = loss.values.count { it > 0 }
+    val foreground = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    var failed by remember { mutableIntStateOf(0) }
+    var lastRefresh by remember { mutableIntStateOf(refresh) }
+    var retry by remember { mutableIntStateOf(0) }
+    var lastRetry by remember { mutableIntStateOf(0) }
+    val pending =
+        remember(live) {
+            live
+                .rows("servers")
+                .filter { it.str("kind") != "CF-Server-Monitor" }
+                .map { it.str("id") }
+                .toSet()
+        }
+    LaunchedEffect(foreground, pending, refresh, retry) {
+        foreground.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            if (pending.isNotEmpty()) {
+                while (true) {
+                    val force = lastRefresh != refresh || retry != lastRetry
+                    lastRefresh = refresh
+                    failed =
+                        model
+                            .perform("lines", mapOf("force" to force.toString()))
+                            ?.optInt("failedLines") ?: 0
+                    lastRetry = retry
+                    delay(65000)
+                }
+            }
+        }
+    }
+    val stacked = LocalDensity.current.fontScale > 1.18f
+    val history =
+        remember(lines, dates.size) {
+            val readings = lines.map { it.series("lossHistory") }
+            dates.indices.map { i ->
+                val available = readings.mapNotNull { it.getOrNull(i) }
+                if (available.isEmpty()) null
+                else available.count { it > 0 } to available.any { it >= 100 }
+            }
+        }
+    val callback by rememberUpdatedState(::select)
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        state = list,
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 124.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (lines.isNotEmpty() || failed > 0)
+            item("summary") {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
+                    val tint = if (affected > 0) p.amber else p.ocean
+                    val measured = lines.count { it.reading("loss", cursor) != null }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        if (cursor == null) Orb(tint) else Symbol("clock", 20, p.accent)
+                        Spacer(Modifier.width(7.dp))
+                        Label(
+                            when {
+                                measured == 0 -> "暂无丢包读数"
+                                affected == 0 -> "未发现丢包"
+                                else -> "$affected 台有丢包"
+                            },
+                            19,
+                            if (affected == 0) p.text else p.amber,
+                            semi,
+                            Modifier.weight(1f),
+                        )
+                        Label("${loss.values.sum()}/$measured 条线路", 14, p.muted)
+                    }
+                    if (history.any { it != null }) {
+                        Canvas(
+                            Modifier.fillMaxWidth()
+                                .height(72.dp)
+                                .semantics {
+                                    contentDescription = "丢包历史"
+                                    stateDescription = range.ifBlank { "最新" }
+                                    progressBarRangeInfo =
+                                        ProgressBarRangeInfo(
+                                            (cursor ?: history.lastIndex).toFloat(),
+                                            0f..history.lastIndex.toFloat(),
+                                            max(0, history.size - 2),
+                                        )
+                                    setProgress { target ->
+                                        callback(target.roundToInt().coerceIn(history.indices))
+                                        true
+                                    }
+                                }
+                                .scrub(history.size, { callback(it) }, bins = true)
+                        ) {
+                            val step = size.width / history.size
+                            val width = step * .62f
+                            val maxValue =
+                                (history.maxOfOrNull { it?.first ?: 0 } ?: 1).coerceAtLeast(1)
+                            history.forEachIndexed { index, item ->
+                                val hits = item?.first ?: 0
+                                val h =
+                                    if (hits == 0) 4.dp.toPx()
+                                    else hits.toFloat() / maxValue * (size.height - 26.dp.toPx())
+                                val tintBar =
+                                    when {
+                                        item == null -> p.hint
+                                        item.second -> p.danger
+                                        hits > 0 -> p.amber
+                                        else -> p.ocean
+                                    }
+                                if (cursor == index)
+                                    drawRoundRect(
+                                        p.accent.copy(.13f),
+                                        Offset(index * step, 6.dp.toPx()),
+                                        Size(step, size.height - 16.dp.toPx()),
+                                        CornerRadius(4.dp.toPx()),
+                                    )
+                                drawRoundRect(
+                                    tintBar.copy(
+                                        if (cursor == null || cursor == index) 1f else .55f
+                                    ),
+                                    Offset(
+                                        (index + .5f) * step - width / 2,
+                                        size.height - 14.dp.toPx() - h,
+                                    ),
+                                    Size(width, h),
+                                    CornerRadius(3.5.dp.toPx()),
+                                )
+                            }
+                        }
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 34.dp).padding(bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Label(
+                                if (start == null) "近 ${decimal(duration*dates.size/3600)} 小时"
+                                else range,
+                                13,
+                                p.muted,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (start != null)
+                                Label("回到最新", 13, p.accent, medium, Modifier.press { select(null) })
+                            else
+                                for ((name, color) in
+                                    listOf(
+                                        "无丢包" to p.ocean,
+                                        "丢包" to p.amber,
+                                        "全丢包" to p.danger,
+                                        "缺测" to p.hint,
+                                    )) {
+                                    Spacer(Modifier.width(7.dp))
+                                    Box(
+                                        Modifier.size(
+                                                8.dp,
+                                                if (color == p.ocean || color == p.hint) 3.dp
+                                                else 9.dp,
+                                            )
+                                            .background(color, capsule)
+                                    )
+                                    Spacer(Modifier.width(3.dp))
+                                    Label(name, 11, p.muted)
+                                }
+                        }
+                    }
+                    if (failed > 0)
+                        Label(
+                            "$failed 台线路读取失败，轻点重试",
+                            13,
+                            p.amber,
+                            modifier = Modifier.press { retry++ }.padding(vertical = 10.dp),
+                        )
+                }
+            }
+        if (lines.isNotEmpty() || query.isNotEmpty())
+            items(hosts, key = { it.str("id") }) { host ->
+                val probes = remember(host) { host.rows("lines") }
+                val traces = remember(probes) { probes.map { it.series("pingHistory") } }
+                val scale =
+                    remember(traces) {
+                        val measured = traces.flatten().filterNotNull()
+                        val low = max(0.0, (measured.minOrNull() ?: 0.0) - 5)
+                        low to max(low + 10, (measured.maxOrNull() ?: 0.0) + 5)
+                    }
+                Tile {
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 7.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 43.dp).press {
+                                open(host, LineFocus("", null, 0.0))
+                            },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Label(
+                                host.str("name"),
+                                17,
+                                p.text,
+                                semi,
+                                Modifier.weight(1f),
+                                maxLines = if (stacked) 3 else 2,
+                            )
+                            when {
+                                !host.flag("online") -> Label("离线", 13, p.danger, medium)
+                                probes.isEmpty() -> Label("暂无读数", 13, p.muted)
+                                !stacked -> {
+                                    Label(
+                                        "延迟",
+                                        13,
+                                        p.muted,
+                                        modifier = Modifier.width(75.dp),
+                                        align = TextAlign.End,
+                                    )
+                                    Label(
+                                        "丢包率",
+                                        13,
+                                        p.muted,
+                                        modifier = Modifier.width(59.dp),
+                                        align = TextAlign.End,
+                                    )
+                                }
+                            }
+                        }
+                        probes.forEachIndexed { index, line ->
+                            Rule()
+                            SurveyRow(
+                                line,
+                                traces[index],
+                                scale,
+                                p.lines[index % p.lines.size],
+                                cursor,
+                                stacked,
+                            ) { ping, missed ->
+                                open(
+                                    host,
+                                    LineFocus(line.str("probe"), start, duration, ping, missed),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        if (hosts.isEmpty() || (query.isEmpty() && lines.isEmpty()))
+            item("none") {
+                Label(
+                    if (query.isNotEmpty()) "没有匹配的服务器" else "暂无线路读数",
+                    16,
+                    p.muted,
+                    modifier = Modifier.fillMaxWidth().padding(20.dp),
+                    align = TextAlign.Center,
+                )
+            }
+    }
+}
+
+// A probe only has a comparable scale with other probes on its own host.
+// Keep inactive channels visible so the historical selection still has a row.
+@Composable
+private fun SurveyRow(
+    line: RowData,
+    trace: List<Double?>,
+    scale: Pair<Double, Double>,
+    colour: Color,
+    cursor: Int?,
+    stacked: Boolean,
+    open: (Double?, Double?) -> Unit,
+) {
+    val p = ink
+    val losses = remember(line) { line.series("lossHistory") }
+    val ping = line.reading("ping", cursor)
+    val loss = line.reading("loss", cursor)
+    val lost = (loss ?: 0.0) >= 100
+    val historical = cursor == null && !line.flag("active")
+    val raised =
+        if (cursor == null) line.flag("elevated")
+        else line.optJSONArray("elevatedHistory")?.optBoolean(cursor) == true
+    val latency = latencyText(ping, loss, raised)
+    val lineName = line.str("label")
+    val latencyColour =
+        when {
+            lost -> p.danger
+            raised -> p.amber
+            else -> p.text
+        }
+    val lossColour =
+        when {
+            loss == null || loss == 0.0 -> p.muted
+            lost -> p.danger
+            else -> p.amber
+        }
+    val lossText = percent(loss, 1)
+    val action =
+        Modifier.fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .press { open(ping, loss) }
+            .padding(vertical = if (stacked) 9.dp else 4.dp)
+    @Composable
+    fun Trend() {
+        Column(if (stacked) Modifier.fillMaxWidth() else Modifier.width(63.dp)) {
+            if (trace.any { it != null })
+                Spark(
+                    listOf(trace),
+                    listOf(colour),
+                    if (stacked) 40 else 22,
+                    maximum = scale.second,
+                    baseline = scale.first,
+                    cursor = cursor,
+                    grid = false,
+                    fill = true,
+                    markers = cursor != null,
+                )
+            if (losses.any { it != null }) LossStrip(losses, colour, cursor, true)
+        }
+    }
+    if (stacked) {
+        Column(action, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Label(lineName, 15, p.text, medium, maxLines = 4)
+            Trend()
+            if (historical) Label("仅历史", 14, p.muted)
+            else
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Label("延迟 " + latency, 14, latencyColour, medium)
+                    Label("丢包率 " + lossText, 14, lossColour, semi)
+                }
+        }
+    } else {
+        Row(action, verticalAlignment = Alignment.CenterVertically) {
+            Label(
+                lineName,
+                14,
+                p.text,
+                medium,
+                Modifier.weight(1f).padding(end = 4.dp),
+                maxLines = 2,
+            )
+            Trend()
+            if (historical)
+                Label("仅历史", 13, p.muted, modifier = Modifier.width(134.dp), align = TextAlign.End)
+            else {
+                Label(
+                    latency,
+                    if (latency.length > 8) 12 else 14,
+                    latencyColour,
+                    medium,
+                    Modifier.width(75.dp),
+                    align = TextAlign.End,
+                )
+                Label(lossText, 14, lossColour, semi, Modifier.width(59.dp), align = TextAlign.End)
+            }
+        }
+    }
+}

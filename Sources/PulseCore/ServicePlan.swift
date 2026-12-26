@@ -46,7 +46,7 @@ package struct ServicePlan: Equatable, Sendable {
     }()
 
     // The panel sends a date with no time zone or time of day.
-    static func parse(_ string: String) -> Date? {
+    package static func parse(_ string: String) -> Date? {
         let parts = string.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "-", omittingEmptySubsequences: false)
         guard parts.map(\.count) == [4, 2, 2], let year = Int(parts[0]), year > 99,
               let month = Int(parts[1]), let day = Int(parts[2]) else { return nil }

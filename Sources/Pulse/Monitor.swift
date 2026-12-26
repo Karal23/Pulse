@@ -1,9 +1,12 @@
-#if os(iOS)
+#if os(iOS) || os(Android)
 import Foundation
 import Observation
 import PulseCore
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
-@MainActor @Observable
+@MonitorActor @Observable
 final class Monitor {
     let client: PanelClient
     private(set) var library = PanelLibrary()
@@ -19,7 +22,7 @@ final class Monitor {
 
     // This state belongs only to the visible panel(s). Leaving a workspace
     // stops its streams and releases data, pending requests and private charts.
-    @MainActor private final class Source {
+    @MonitorActor private final class Source {
         let panel: Panel
         let history: HistoryStore
         var dashboard: Dashboard?
@@ -69,7 +72,7 @@ final class Monitor {
 
     init() {
         let configuration = URLSessionConfiguration.ephemeral
-        #if DEBUG && targetEnvironment(simulator)
+        #if DEBUG && (targetEnvironment(simulator) || os(Android))
         configuration.protocolClasses = [PreviewProtocol.self]
         #endif
         client = PanelClient(configuration: configuration)
@@ -308,7 +311,7 @@ final class Monitor {
             await refresh(panel)
         }
         while !Task.isCancelled, source === sources[panel.url] {
-            #if DEBUG && targetEnvironment(simulator)
+            #if DEBUG && (targetEnvironment(simulator) || os(Android))
             let interval = switch panel.url.host() {
             case "change.test", "revoke.test": 2
             case "live.test": 3
@@ -320,7 +323,7 @@ final class Monitor {
             do { try await Task.sleep(for: .seconds(interval)) } catch { return }
             let now = Date.now
             let age = source.lastAttempt.map { now.timeIntervalSince($0) } ?? .infinity
-            #if DEBUG && targetEnvironment(simulator)
+            #if DEBUG && (targetEnvironment(simulator) || os(Android))
             if interval < 15 { await refresh(panel); continue }
             #endif
             let delay = RefreshPolicy.dashboardInterval(streamAge: source.lastStreamEvent.map { now.timeIntervalSince($0) },

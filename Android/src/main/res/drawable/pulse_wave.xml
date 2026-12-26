@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Foreground of Resources/AppIcon.svg with room for the launcher mask. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="1536" android:viewportHeight="1536">
+    <group android:translateX="256" android:translateY="256">
+        <path android:strokeLineCap="round" android:strokeLineJoin="round" android:strokeWidth="100"
+            android:pathData="M145,551 H220 C323,551 314,239 408,239 C515,239 497,786 607,786 C696,786 682,478 791,478 H879">
+            <aapt:attr name="android:strokeColor">
+                <gradient android:startX="329" android:startY="294" android:endX="732" android:endY="759">
+                    <item android:offset="0" android:color="#C5FFFF" />
+                    <item android:offset="0.57" android:color="#FFFFFF" />
+                    <item android:offset="1" android:color="#F5F8FF" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
+</vector>

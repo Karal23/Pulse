@@ -1,5 +1,8 @@
-#if DEBUG && targetEnvironment(simulator)
+#if DEBUG && (targetEnvironment(simulator) || os(Android))
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import PulseCore
 import Synchronization
 
@@ -7,7 +10,13 @@ import Synchronization
 // with synthetic responses, including a panel that requires a read-only password.
 final class PreviewProtocol: URLProtocol {
     private static let revocationReads = Mutex(0)
-    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canInit(with request: URLRequest) -> Bool {
+        #if os(Android)
+        request.url?.host()?.hasSuffix(".test") == true
+        #else
+        true
+        #endif
+    }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     private var delayed: DispatchWorkItem?
 
@@ -17,7 +26,7 @@ final class PreviewProtocol: URLProtocol {
         if request.url?.host() == "slow.test" {
             let work = DispatchWorkItem { [weak self] in self?.respond() }
             delayed = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: work)
+            DispatchQueue.global().asyncAfter(deadline: .now() + 3, execute: work)
         } else {
             respond()
         }

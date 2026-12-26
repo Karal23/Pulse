@@ -12,3 +12,13 @@ xtool/
 .env.local
 
 .bsp/
+
+Android/.gradle/
+Android/.kotlin/
+Android/build/
+Android/local.properties
+Android/.idea/
+*.apk
+*.aab
+*.jks
+*.keystore

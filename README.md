@@ -4,6 +4,8 @@ Pulse 是一款原生 iPhone 服务器监控客户端。把 CF-Server-Monitor、
 
 **[下载未签名 IPA](https://github.com/Karal23/Pulse/releases/latest)** · [面板兼容性](#面板兼容性) · [界面预览](#界面预览) · [使用指南](docs/guide.md)
 
+本地实验分支还包含 [Android 原生客户端](Android/README.md) 和 [iOS、Android 通用的主题文件](Themes/README.md)。这两项实验尚未发布，下面的下载说明和实测版本适用于已发布的 iPhone 版。
+
 ![Pulse 多面板总览与切换菜单，展示三个来源的在线状态、流量和到期时间](docs/screenshots/multi-panel.webp)
 
 ## 面板兼容性

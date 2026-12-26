@@ -1,0 +1,238 @@
+package cc.pulsemonitor.pulse
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+
+// Invokes the actual JNI library in the test process. The DEBUG URLProtocol
+// handles only reserved .test hosts. No real panel, preferences or vault.
+@RunWith(AndroidJUnit4::class)
+class NativeCoreTest {
+    private fun request(op: String, vararg args: Pair<String, String>): RowData {
+        val reply = Bridge.execute(op, mapOf(*args))
+        assertFalse("$op failed: ${reply.str("error")}", reply.has("error"))
+        return reply
+    }
+
+    private fun connect(address: String, vararg args: Pair<String, String>) =
+        request("connect", "address" to address, *args).getJSONObject("state")
+
+    @Test
+    fun themesCannotReadAPanelOrModifyItsSession() {
+        val base = ThemeLayout()
+        assertEquals(base, ThemeLayout.read(base.document()))
+        val edited = base.copy(name = "读数", home = listOf("status"), compact = true)
+        assertEquals(edited, ThemeLayout.read(edited.document()))
+        val malformed = RowData(edited.document()).put("address", "private.test")
+        val result = Bridge.execute("theme", mapOf("document" to malformed.toString()))
+        assertTrue(result.has("error"))
+        assertFalse(result.has("state"))
+        assertFalse(result.has("vault"))
+        assertFalse(edited.document().contains("private.test"))
+    }
+
+    @Test
+    fun monitorSessionAndPrivacy() {
+        check(BuildConfig.DEBUG)
+        val initial = request("restore")
+        try {
+            assertEquals(3, initial.rows("presets").size)
+            val fleet = connect("fleet.test")
+            assertEquals(6, fleet.rows("servers").size)
+            assertEquals(6, fleet.getInt("online"))
+            assertEquals("630 GB", fleet.traffic("remaining"))
+            assertFalse(fleet.flag("manager"))
+            val id = fleet.rows("servers").first().str("id")
+            val pin = request("pin", "id" to id).getJSONObject("state")
+            assertTrue(pin.rows("servers").first { it.str("id") == id }.flag("pinned"))
+            val history = request("history", "id" to id, "hours" to "1").getJSONObject("history")
+            assertTrue(history.series("dates").size > 1)
+            assertEquals(3, history.rows("lines").size)
+            assertEquals(history.series("dates").size, history.series("cpu").size)
+            assertEquals(history.series("dates").size, history.series("tcp_conn").size)
+            assertEquals(history.series("dates").size, history.series("load0").size)
+            assertTrue(history.getDouble("cpuScale") >= history.getDouble("cpuPeak"))
+            val line = history.rows("lines").first()
+            val end = history.series("dates").last()!!
+            val focused =
+                request(
+                        "history",
+                        "id" to id,
+                        "hours" to "1",
+                        "probe" to line.str("probe"),
+                        "start" to (end - 90.0).toString(),
+                        "duration" to "91",
+                    )
+                    .getJSONObject("history")
+            assertEquals(end, focused.getDouble("arrival"), 0.01)
+            val missing =
+                request(
+                        "history",
+                        "id" to id,
+                        "hours" to "1",
+                        "probe" to line.str("probe"),
+                        "start" to "0",
+                        "duration" to "90",
+                    )
+                    .getJSONObject("history")
+            assertFalse(missing.has("arrival"))
+            for (line in history.rows("lines")) {
+                assertEquals(history.series("dates").size, line.series("ping").size)
+                assertEquals(history.series("dates").size, line.series("loss").size)
+            }
+            val komari = connect("komari.test")
+            assertEquals("Komari", komari.rows("servers").first().str("kind"))
+            assertEquals(2, komari.rows("servers").size)
+            val hub = connect("hub.test")
+            assertEquals("极简探针", hub.rows("servers").first().str("kind"))
+            assertEquals(1, hub.getInt("online"))
+            request("select")
+            var combined: RowData? = null
+            repeat(40) {
+                if (combined?.rows("servers")?.size != 10) {
+                    Thread.sleep(120)
+                    request("snapshot").optJSONObject("state")?.let { combined = it }
+                }
+            }
+            assertEquals(10, combined?.rows("servers")?.size)
+            assertEquals(9, combined?.getInt("online"))
+            assertFalse(combined!!.flag("manager"))
+
+            val privateUser = connect("private.test", "backend" to "cf", "password" to "sample")
+            assertFalse(privateUser.flag("manager"))
+            assertFalse(privateUser.toString().contains("\"password\":"))
+            assertTrue(
+                Bridge.execute(
+                        "connect",
+                        mapOf("backend" to "cf", "address" to "gate.test", "password" to "sample"),
+                    )
+                    .has("error")
+            )
+            val agent =
+                connect(
+                    "gate.test",
+                    "backend" to "cf",
+                    "password" to "sample",
+                    "agent" to "Pulse-Test/1.0",
+                )
+            assertTrue(agent.rows("servers").isNotEmpty())
+
+            val admin =
+                connect(
+                    "team.test",
+                    "login" to "true",
+                    "backend" to "cf",
+                    "user" to "operator",
+                    "credential" to "sample",
+                )
+            assertTrue(admin.flag("manager"))
+            assertEquals(4, admin.rows("servers").size)
+            assertFalse(admin.toString().contains("\"token\":"))
+            val context = "session" to admin.str("session")
+            val managed = request("manage", context).rows("managed")
+            assertEquals(4, managed.size)
+            val quotas = request("usage", context)
+            assertEquals(5, quotas.rows("usage").size)
+            assertEquals(28470, quotas.rows("usage").first().getInt("today"))
+            assertEquals(quotas.num("updated"), request("usage", context).num("updated"))
+            val cfSite = request("site", context).getJSONObject("site")
+            assertFalse(cfSite.toString().contains("app_password"))
+            assertTrue(cfSite.flag("showPrice"))
+            request("saveSite", context, "showPrice" to "false")
+            assertFalse(request("site", context).getJSONObject("site").flag("showPrice"))
+            request("saveSite", context, "showPrice" to "true")
+            val staleEdit =
+                Bridge.execute(
+                    "saveNode",
+                    mapOf(context, "id" to managed.first().str("id"), "name" to "过期编辑"),
+                )
+            assertTrue(staleEdit.str("error").contains("配置已变更"))
+            val row = request("manage", context).rows("managed").first()
+            val target = "id" to row.str("id")
+            val invalid =
+                Bridge.execute("saveNode", mapOf(context, target, "expiry" to "2029-02-29"))
+            assertTrue(invalid.str("error").contains("到期日"))
+            request(
+                "saveNode",
+                context,
+                target,
+                "name" to "东京 · 编辑",
+                "limit" to "420",
+                "expiry" to "2030-08-09",
+            )
+            val updated = request("manage", context).rows("managed").first()
+            assertEquals("东京 · 编辑", updated.str("name"))
+            assertEquals(row.str("group"), updated.str("group"))
+            assertEquals("420", updated.str("limit"))
+            assertEquals("2030-08-09", updated.str("expiry"))
+            val ids = org.json.JSONArray(managed.map { it.str("id") }.reversed())
+            request("order", context, "order" to ids.toString())
+            assertEquals(
+                managed.last().str("id"),
+                request("manage", context).rows("managed").first().str("id"),
+            )
+            request("addNode", context, "name" to "新节点")
+            assertEquals(5, request("manage", context).rows("managed").size)
+            val logout = request("signOut").getJSONObject("state")
+            assertFalse(logout.flag("manager"))
+            assertNotEquals(admin.str("session"), logout.str("session"))
+            assertTrue(Bridge.execute("manage", mapOf(context)).has("error"))
+            val auth =
+                connect(
+                    "k-lock.test",
+                    "login" to "true",
+                    "backend" to "komari",
+                    "user" to "operator",
+                    "credential" to "sample",
+                    "code" to "111111",
+                )
+            assertTrue(auth.flag("manager"))
+            val kSession = "session" to auth.str("session")
+            val kNode = request("manage", kSession).rows("managed").first()
+            request(
+                "saveNode",
+                kSession,
+                "id" to kNode.str("id"),
+                "group" to "生产组",
+                "code" to "111111",
+            )
+            assertEquals("生产组", request("manage", kSession).rows("managed").first().str("group"))
+            assertTrue(request("site", kSession).getJSONObject("site").str("name").isNotEmpty())
+            val lockedHub =
+                connect(
+                    "hub-lock.test",
+                    "backend" to "monitor",
+                    "login" to "true",
+                    "credential" to "sample",
+                )
+            assertTrue(lockedHub.flag("manager"))
+            val hSession = "session" to lockedHub.str("session")
+            request("site", hSession)
+            request("saveSite", hSession, "name" to "站点 · 测试")
+            assertEquals("站点 · 测试", request("site", hSession).getJSONObject("site").str("name"))
+            val hNode = request("manage", hSession).rows("managed").first()
+            request("saveNode", hSession, "id" to hNode.str("id"), "name" to "测试节点")
+            assertEquals("测试节点", request("manage", hSession).rows("managed").first().str("name"))
+
+            val large = connect("forty.test")
+            val nodes = large.rows("servers")
+            assertEquals(40, nodes.size)
+            assertEquals(37, nodes.count { it.flag("online") })
+            val lines = nodes.flatMap { it.rows("lines") }
+            assertTrue(lines.any { it.num("loss") == 100.0 && it.num("ping") == null })
+            for (line in lines) {
+                assertEquals(
+                    large.series("intervals").size,
+                    line.getJSONArray("elevatedHistory").length(),
+                )
+                if (!line.flag("active")) {
+                    assertNull(line.num("ping"))
+                    assertNull(line.num("loss"))
+                }
+            }
+        } finally {
+            request("stop")
+        }
+    }
+}

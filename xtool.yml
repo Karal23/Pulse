@@ -1,5 +1,6 @@
 version: 1
 bundleID: cc.pulsemonitor.Pulse
+product: Pulse
 infoPath: Resources/Info.plist
 resources:
   - Resources/AppIcon.png

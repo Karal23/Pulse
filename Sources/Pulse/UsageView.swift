@@ -24,20 +24,12 @@ struct UsageView: View {
     var body: some View {
         Group {
             if let snapshot {
-                let today = snapshot.usage.today
-                let yesterday = snapshot.usage.yesterday
                 List {
                     if let issue { Text(issue).foregroundStyle(Color.alertRed) }
                     Section {
-                        meter("Workers 请求", today.workersRequests, yesterday.workersRequests, 100_000)
-                            .accessibilityIdentifier("workersMeter")
-                        meter("D1 读取行数", today.rowsRead, yesterday.rowsRead, 5_000_000)
-                        meter("D1 写入行数", today.rowsWritten, yesterday.rowsWritten, 100_000)
-                        if let requests = today.durableObjectsRequests {
-                            meter("Durable Objects 请求估算", requests, yesterday.durableObjectsRequests, 100_000)
-                        }
-                        if let duration = today.durableObjectsDuration {
-                            meter("Durable Objects 时长", duration, yesterday.durableObjectsDuration, 13_000, unit: " GB·s")
+                        ForEach(snapshot.usage.meters) { row in
+                            meter(row.title, row.today, row.yesterday, row.limit, unit: row.unit)
+                                .accessibilityIdentifier(row.id)
                         }
                     } header: {
                         Text("账号今日用量 · 免费方案参考")

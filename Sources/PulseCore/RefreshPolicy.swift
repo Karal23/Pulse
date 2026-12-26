@@ -35,9 +35,18 @@ package struct HistorySeries: Sendable {
     }
 }
 
+// Android calls into Swift from worker threads. It has no Swift main run loop.
+#if os(Android)
+@globalActor package actor MonitorActor {
+    package static let shared = MonitorActor()
+}
+#else
+package typealias MonitorActor = MainActor
+#endif
+
 // One in-memory store per connection. A second view can join an in-flight load
 // even if the first view has already disappeared.
-@MainActor
+@MonitorActor
 package final class HistoryStore {
     private struct Key: Hashable {
         let server: String

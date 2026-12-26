@@ -164,4 +164,29 @@ package struct CloudUsage: Decodable, Sendable {
     }
     package let today: Day
     package let yesterday: Day
+
+    // Reference lines for the same account-level usage view on both platforms.
+    package struct Meter: Sendable, Identifiable {
+        package let id: String
+        package let title: String
+        package let today: Double
+        package let yesterday: Double?
+        package let limit: Double
+        package let unit: String
+    }
+
+    package var meters: [Meter] {
+        var items = [Meter]()
+        func append(_ id: String, _ title: String, _ current: Double?, _ previous: Double?,
+                    _ limit: Double, _ unit: String = "") {
+            guard let current else { return }
+            items.append(Meter(id: id, title: title, today: current, yesterday: previous, limit: limit, unit: unit))
+        }
+        append("workersMeter", "Workers 请求", today.workersRequests, yesterday.workersRequests, 100_000)
+        append("readsMeter", "D1 读取行数", today.rowsRead, yesterday.rowsRead, 5_000_000)
+        append("writesMeter", "D1 写入行数", today.rowsWritten, yesterday.rowsWritten, 100_000)
+        append("doRequestsMeter", "Durable Objects 请求估算", today.durableObjectsRequests, yesterday.durableObjectsRequests, 100_000)
+        append("doDurationMeter", "Durable Objects 时长", today.durableObjectsDuration, yesterday.durableObjectsDuration, 13_000, " GB·s")
+        return items
+    }
 }

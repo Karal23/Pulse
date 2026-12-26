@@ -1,9 +1,12 @@
-#if DEBUG && targetEnvironment(simulator)
+#if DEBUG && (targetEnvironment(simulator) || os(Android))
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import Synchronization
 
 // Reserved names and generated metrics only. This code is excluded from every
-// device build. The signed-in and visitor views share the same synthetic hub.
+// release build. The signed-in and visitor views share the same synthetic hub.
 enum PanelPreview {
     private static let sites = Mutex<[String: Site]>([:])
 
