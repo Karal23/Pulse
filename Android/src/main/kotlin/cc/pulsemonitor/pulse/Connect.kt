@@ -18,6 +18,7 @@ import androidx.compose.ui.platform.*
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.input.*
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.Dialog
 import kotlin.math.*
@@ -141,10 +142,6 @@ internal fun Connect(
     initialLogin: Boolean = false,
 ) {
     var themes by remember { mutableStateOf(false) }
-    if (themes) {
-        ThemePage(model) { themes = false }
-        return
-    }
     val p = ink
     val focus = LocalFocusManager.current
     var kind by remember { mutableStateOf(edit?.str("backend").orEmpty()) }
@@ -160,6 +157,10 @@ internal fun Connect(
     var code by remember { mutableStateOf("") }
     var apiKey by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf("") }
+    if (themes) {
+        ThemePage(model) { themes = false }
+        return
+    }
     val showSecret = kind == "" || kind == "cf"
     val canSubmit = address.isNotBlank() && !model.busy
     val density = LocalDensity.current
@@ -214,7 +215,14 @@ internal fun Connect(
                 bold,
             )
             Spacer(Modifier.height(7.dp))
-            Label("CF-Server-Monitor · Komari · 极简探针", 17, p.muted, maxLines = 2)
+            Label(
+                "CF-Server-Monitor · Komari · 极简探针",
+                if (this@BoxWithConstraints.maxWidth.value / density.fontScale < 315) 15 else 17,
+                p.muted,
+                modifier = Modifier.padding(horizontal = 14.dp),
+                maxLines = 2,
+                align = TextAlign.Center,
+            )
             Spacer(Modifier.height(if (small) 18.dp else 37.dp))
             Column(Modifier.widthIn(max = 490.dp).fillMaxWidth().padding(horizontal = 24.dp)) {
                 Tile(radius = 24) {
@@ -328,8 +336,8 @@ internal fun Connect(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Label(
-                        if (showSecret) "CF 面板可填只读 App 口令"
-                        else if (kind == "komari") "支持两步验证与 API Key" else "私有面板可用应急密码登录",
+                        if (showSecret) "CF 可用只读口令"
+                        else if (kind == "komari") "支持两步验证和 API Key" else "私有面板可用应急密码",
                         13,
                         p.muted,
                         modifier = Modifier.weight(1f),

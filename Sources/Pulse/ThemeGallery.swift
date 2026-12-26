@@ -15,7 +15,7 @@ struct RepositoryField: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Image(systemName: "link").foregroundStyle(.secondary).accessibilityHidden(true)
-                TextField("github.com/作者/仓库", text: $address)
+                TextField("GitHub 仓库地址", text: $address)
                     .textContentType(.URL).keyboardType(.URL)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .accessibilityLabel("GitHub 仓库地址").accessibilityIdentifier("themeRepository")
@@ -25,6 +25,8 @@ struct RepositoryField: View {
                 if busy {
                     ProgressView()
                     Button("取消") { task?.cancel() }
+                        .buttonStyle(.bordered)
+                        .accessibilityIdentifier("themeCancel")
                 } else {
                     Button("导入") { load() }
                         .buttonStyle(.borderedProminent)

@@ -96,7 +96,7 @@ internal fun RepositoryField(
                     textStyle = TextStyle(fontSize = 16.sp, color = p.text),
                     decorationBox = { field ->
                         Box {
-                            if (address.isEmpty()) Label("github.com/作者/仓库", 16, p.hint)
+                            if (address.isEmpty()) Label("GitHub 仓库地址", 16, p.muted)
                             field()
                         }
                     },

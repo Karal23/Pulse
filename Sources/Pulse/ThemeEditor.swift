@@ -124,8 +124,12 @@ struct ThemeEditor: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
+                let applied = !editing && previous != nil && draft == theme
                 HStack {
-                    Circle().fill(draft.accent).frame(width: 15, height: 15)
+                    Image(systemName: applied ? "checkmark.circle.fill" : "circle.fill")
+                        .foregroundStyle(draft.accent)
+                        .contentTransition(reduced ? .identity : .symbolEffect(.replace))
+                        .accessibilityHidden(true)
                     if editing {
                         TextField("主题名称", text: $draft.name)
                             .font(.title2.bold()).submitLabel(.done)
@@ -133,9 +137,12 @@ struct ThemeEditor: View {
                         Button("收起") { toggleOptions() }.accessibilityIdentifier("themeCollapse")
                     } else {
                         Text(draft.name).font(.title2.bold()).lineLimit(1)
+                            .accessibilityLabel(applied ? "已应用「\(draft.name)」" : draft.name)
+                            .accessibilityIdentifier(applied ? "themeApplied" : "themeTitle")
                         Spacer(minLength: 0)
-                        if previous != nil && draft == theme {
+                        if applied {
                             Button("撤销导入") { undoImport() }.accessibilityIdentifier("themeUndo")
+                                .disabled(busy)
                         } else {
                             Text(theme == draft ? "使用中" : "预览").foregroundStyle(.secondary).font(.subheadline)
                         }
@@ -148,28 +155,28 @@ struct ThemeEditor: View {
                     .pickerStyle(.segmented)
                 } else {
                     RepositoryField(apply: importTheme, busy: $busy)
-                    if previous != nil && draft == theme {
-                        Text("已应用「\(theme.name)」").font(.subheadline.weight(.medium)).foregroundStyle(draft.accent)
-                            .accessibilityIdentifier("themeApplied")
-                    }
                 }
                 ThemeDisplay(page: editing ? page : .home).environment(\.pulseTheme, draft)
                 if editing {
                     options
                     files
                 } else {
-                    presets.disabled(busy)
-                    files.disabled(busy)
-                    Button(action: toggleOptions) {
-                        HStack {
-                            Text("自定义").font(.headline)
-                            Spacer()
-                            Image(systemName: "chevron.forward").font(.subheadline.bold()).foregroundStyle(.secondary)
+                    // Move menu labels and their controls together as the preview changes height.
+                    VStack(spacing: 16) {
+                        presets
+                        files
+                        Button(action: toggleOptions) {
+                            HStack {
+                                Text("自定义").font(.headline)
+                                Spacer()
+                                Image(systemName: "chevron.forward").font(.subheadline.bold()).foregroundStyle(.secondary)
+                            }
+                            .frame(minHeight: 44).padding(.horizontal, 10).contentShape(.rect)
                         }
-                        .frame(minHeight: 44).padding(.horizontal, 10).contentShape(.rect)
+                        .accessibilityIdentifier("themeCustomize")
                     }
+                    .geometryGroup()
                     .disabled(busy)
-                    .accessibilityIdentifier("themeCustomize")
                 }
             }
             .padding(.horizontal, 16)

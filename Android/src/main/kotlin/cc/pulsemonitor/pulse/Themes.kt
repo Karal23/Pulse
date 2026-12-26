@@ -8,6 +8,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -216,11 +218,18 @@ internal fun ThemePage(model: PulseModel, close: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             val tint = draft.tint(p.dark)
+            val applied = !customizing && previous != null && draft == model.theme
             Row(
+                Modifier.heightIn(min = 40.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Box(Modifier.size(15.dp).background(tint, capsule))
+                Box(
+                    Modifier.size(16.dp).background(tint, capsule),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (applied) Symbol("check", 12, p.page)
+                }
                 if (customizing) {
                     BasicTextField(
                         draft.name,
@@ -244,7 +253,14 @@ internal fun ThemePage(model: PulseModel, close: () -> Unit) {
                         Modifier.press { customizing = false }.padding(6.dp),
                     )
                 } else {
-                    Label(draft.name, 21, p.text, bold, Modifier.weight(1f))
+                    val title =
+                        if (applied)
+                            Modifier.clearAndSetSemantics {
+                                contentDescription = "已应用「${draft.name}」"
+                                liveRegion = LiveRegionMode.Polite
+                            }
+                        else Modifier
+                    Label(draft.name, 21, p.text, bold, Modifier.weight(1f).then(title))
                     val undo = previous
                     if (undo != null && draft == model.theme) {
                         Label(
@@ -271,16 +287,6 @@ internal fun ThemePage(model: PulseModel, close: () -> Unit) {
                     draft = selected
                     customizing = false
                     tab = 0
-                }
-                if (previous != null && draft == model.theme) {
-                    Label(
-                        "已应用「${draft.name}」",
-                        15,
-                        tint,
-                        medium,
-                        Modifier.fillMaxWidth(),
-                        align = TextAlign.Center,
-                    )
                 }
             }
             ThemeDisplay(draft, if (customizing) tab else 0)
@@ -575,6 +581,10 @@ internal fun ThemePage(model: PulseModel, close: () -> Unit) {
 
 @Composable
 internal fun PulseToggle(on: Boolean, tint: Color, label: String, change: (Boolean) -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val thumb by
+        animateFloatAsState(if (pressed) 1.14f else 1f, spring(.8f, 700f), label = "switch press")
     val x by animateDpAsState(if (on) 21.dp else 0.dp, spring(.84f, 540f), label = "switch")
     val color by
         animateColorAsState(
@@ -585,7 +595,13 @@ internal fun PulseToggle(on: Boolean, tint: Color, label: String, change: (Boole
     Box(
         Modifier.size(58.dp, 44.dp)
             .semantics { contentDescription = label }
-            .toggleable(value = on, role = Role.Switch, onValueChange = change),
+            .toggleable(
+                value = on,
+                role = Role.Switch,
+                onValueChange = change,
+                interactionSource = interaction,
+                indication = null,
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Box(
@@ -595,6 +611,10 @@ internal fun PulseToggle(on: Boolean, tint: Color, label: String, change: (Boole
             Box(
                 Modifier.offset { IntOffset(x.roundToPx(), 0) }
                     .size(31.dp, 23.dp)
+                    .graphicsLayer {
+                        scaleX = thumb
+                        scaleY = thumb
+                    }
                     .shadow(2.dp, capsule)
                     .background(Color.White, capsule)
             )
