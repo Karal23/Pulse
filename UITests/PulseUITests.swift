@@ -259,6 +259,146 @@ final class PulseUITests: XCTestCase {
         XCTAssertEqual(waitFor("agentOptions").value as? String, "默认")
     }
 
+    private let teamNodePrefix = "00000000-0000-4000-8000-00000000000"
+
+    private func changeSwitchAndSave(_ id: String, to enabled: Bool) {
+        let control = waitFor(id)
+        XCTAssertEqual(control.value as? String, enabled ? "0" : "1")
+        // The accessibility frame spans the entire form row. Touch the switch itself.
+        control.coordinate(withNormalizedOffset: CGVector(dx: 0.865, dy: 0.5)).tap()
+        XCTAssertEqual(control.value as? String, enabled ? "1" : "0")
+        let save = waitFor("adminSave")
+        XCTAssertTrue(save.isEnabled)
+        save.tap()
+        XCTAssertTrue(control.waitForNonExistence(timeout: 10))
+    }
+
+    private func declinePasswordSave() {
+        let service = XCUIApplication(bundleIdentifier: "com.apple.SafariViewService")
+        let later = service.buttons["以后"].firstMatch
+        if later.waitForExistence(timeout: 4) {
+            later.tap()
+            XCTAssertTrue(later.waitForNonExistence(timeout: 10))
+        }
+    }
+
+    private func signIn() {
+        waitFor("loginPanel").tap()
+        enter("operator", into: "loginName")
+        enter("sample", into: "loginPassword")
+        waitFor("signIn").tap()
+        XCTAssertTrue(app.tabBars.buttons["管理"].waitForExistence(timeout: 15))
+        XCTAssertEqual(waitFor("allNodes").label, "3/4 台在线")
+        XCTAssertTrue(waitFor("homePlans").label.contains("内部备份"))
+    }
+
+    private func signOut() {
+        waitFor("settings").tap()
+        waitFor("currentAccount")
+        waitFor("logout").tap()
+        waitFor("confirmLogout").tap()
+        XCTAssertTrue(app.tabBars.buttons["管理"].waitForNonExistence(timeout: 10))
+    }
+
+    func testVisitorAndAccountUseTheSameDashboard() {
+        launchUnconfigured()
+        enter("team.test", into: "address")
+        waitFor("connect").tap()
+        XCTAssertEqual(waitFor("allNodes").label, "2/3 台在线")
+        XCTAssertFalse(waitFor("homePlans").label.contains("内部备份"))
+        XCTAssertFalse(app.tabBars.buttons["管理"].exists)
+        waitFor("settings").tap()
+        signIn()
+        app.terminate()
+        app.launch()
+        XCTAssertEqual(waitFor("allNodes").label, "3/4 台在线")
+        XCTAssertTrue(app.tabBars.buttons["管理"].exists)
+        waitFor("settings").tap()
+        waitFor("currentAccount")
+        enter("/other", into: "address")
+        waitFor("loginPanel")
+        XCTAssertFalse(element("currentAccount").exists)
+        waitFor("closeSettings").tap()
+        XCTAssertTrue(app.tabBars.buttons["管理"].waitForExistence(timeout: 10))
+        waitFor("server-" + teamNodePrefix + "0").tap()
+        choosePeriod("7 天", publicAccess: false)
+        waitFor("route-ct")
+        waitFor("BackButton").tap()
+        signOut()
+        XCTAssertEqual(waitFor("allNodes").label, "2/3 台在线")
+        XCTAssertFalse(element("server-" + teamNodePrefix + "1").exists)
+        XCTAssertFalse(waitFor("homePlans").label.contains("内部备份"))
+        waitFor("server-" + teamNodePrefix + "0").tap()
+        choosePeriod("6 小时")
+        removePanel(back: 1)
+    }
+
+    func testPrivatePanelCanSignInDirectlyAndReturnToReadOnly() {
+        launchUnconfigured()
+        enter("office.test", into: "address")
+        waitFor("connect").tap()
+        XCTAssertTrue(waitFor("connectionIssue").label.contains("登录"))
+        signIn()
+        signOut()
+        waitFor("面板访问受限")
+        XCTAssertFalse(element("allNodes").exists)
+        waitFor("settings").tap()
+        enter("sample", into: "password")
+        waitFor("savePanel").tap()
+        XCTAssertEqual(waitFor("allNodes").label, "3/4 台在线")
+        XCTAssertFalse(app.tabBars.buttons["管理"].exists)
+        declinePasswordSave()
+        removePanel()
+    }
+
+    func testAdminMutationsReachMonitoringAndGuestViews() {
+        launchUnconfigured()
+        enter("team.test", into: "address")
+        signIn()
+        tab("管理")
+        waitFor("adminServer-" + teamNodePrefix + "1")
+        waitFor("cloudUsage").tap()
+        XCTAssertTrue(waitFor("workersMeter").label.contains("28,470"))
+        waitFor("BackButton").tap()
+        waitFor("siteSettings").tap()
+        waitFor("site-访问与展示").tap()
+        changeSwitchAndSave("siteExpiry", to: false)
+        waitFor("site-访问与展示")
+        waitFor("BackButton").tap()
+        waitFor("adminServer-" + teamNodePrefix + "0").tap()
+        changeSwitchAndSave("nodeHidden", to: true)
+        XCTAssertTrue(waitFor("adminServer-" + teamNodePrefix + "0").label.contains("已隐藏"))
+        waitFor("adminAdd").tap()
+        enter("NewNode", into: "nodeName")
+        waitFor("adminSave").tap()
+        waitFor("adminAdd")
+        tab("总览")
+        XCTAssertEqual(waitFor("allNodes").label, "3/5 台在线")
+        XCTAssertFalse(waitFor("homePlans").label.contains("最近到期"))
+        signOut()
+        XCTAssertEqual(waitFor("allNodes").label, "1/3 台在线")
+        XCTAssertFalse(element("server-" + teamNodePrefix + "0").exists)
+        XCTAssertFalse(element("server-" + teamNodePrefix + "1").exists)
+        removePanel()
+    }
+
+    func testExpiredSessionRevokesManagementAndHiddenReadings() {
+        launchUnconfigured()
+        enter("expire.test", into: "address")
+        signIn()
+        tab("管理")
+        waitFor("登录已过期")
+        app.buttons["好"].firstMatch.tap()
+        XCTAssertEqual(waitFor("allNodes").label, "2/3 台在线")
+        XCTAssertFalse(app.tabBars.buttons["管理"].exists)
+        XCTAssertFalse(waitFor("homePlans").label.contains("内部备份"))
+        app.terminate()
+        app.launch()
+        XCTAssertEqual(waitFor("allNodes").label, "2/3 台在线")
+        XCTAssertFalse(app.tabBars.buttons["管理"].exists)
+        removePanel()
+    }
+
     func testReadOnlyPasswordAndHistory() {
         launchUnconfigured()
         enter("private.test", into: "address")

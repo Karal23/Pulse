@@ -15,6 +15,12 @@ struct ConnectionView: View {
     @State private var secret: String
     @State private var userAgent: String
     @State private var editingAgent = false
+    @State private var login: SignInTarget?
+    @State private var confirmLogout = false
+    private struct SignInTarget: Identifiable {
+        let id = UUID()
+        let panel: Panel
+    }
     @State private var submitting = false
     @State private var errorText: String?
     @State private var confirmRemoval = false
@@ -36,6 +42,10 @@ struct ConnectionView: View {
         }
         .task(id: submitting) {
             if submitting { await connect() }
+        }
+        .sheet(item: $login) { target in
+            LoginView(panel: target.panel)
+                .preferredColorScheme(scheme)
         }
         .sheet(isPresented: $editingAgent) {
             UserAgentEditor(value: $userAgent)
@@ -109,29 +119,44 @@ struct ConnectionView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 12)
                         if let errorText { errorMessage(errorText) }
-                        Button(action: submit) {
-                            HStack(spacing: 10) {
-                                if submitting { ProgressView().tint(.white).controlSize(.regular) }
-                                Text(submitting ? "正在连接…" : "连接面板")
+                        let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10))
+                            : AnyLayout(HStackLayout(spacing: 12))
+                        layout {
+                            Button(action: submit) {
+                                HStack(spacing: 10) {
+                                    if submitting { ProgressView().tint(.white).controlSize(.regular) }
+                                    Text(submitting ? "正在连接…" : "连接面板")
+                                }
+                                .font(.headline)
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 12)
+                                .frame(maxWidth: .infinity, minHeight: 54)
+                                .background(Color(red: 0.02, green: 0.34, blue: 0.82).gradient, in: .capsule)
+                                .overlay {
+                                    Capsule().strokeBorder(.white.opacity(0.2), lineWidth: 0.75)
+                                }
+                                .contentShape(.capsule)
+                                .animation(reduceMotion ? nil : .smooth(duration: 0.2), value: submitting)
                             }
-                            .font(.headline)
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 12)
-                            .frame(maxWidth: .infinity, minHeight: 54)
-                            .background(Color(red: 0.02, green: 0.34, blue: 0.82).gradient, in: .capsule)
-                            .overlay {
-                                Capsule().strokeBorder(.white.opacity(0.2), lineWidth: 0.75)
+                            .buttonStyle(ReadingPress())
+                            .opacity(hasAddress ? 1 : 0.45)
+                            .disabled(!hasAddress)
+                            .animation(reduceMotion ? nil : .smooth(duration: 0.24), value: hasAddress)
+                            .allowsHitTesting(!submitting)
+                            .accessibilityIdentifier("connect")
+                            Button(action: showLogin) {
+                                Label("登录", systemImage: "person.crop.circle")
+                                    .font(.headline)
+                                    .fixedSize()
+                                    .padding(.horizontal, 18)
+                                    .frame(minHeight: 54)
+                                    .glassEffect(.regular.interactive(), in: .capsule)
                             }
-                            .contentShape(.capsule)
-                            .animation(reduceMotion ? nil : .smooth(duration: 0.2), value: submitting)
+                            .buttonStyle(.plain)
+                            .disabled(!canSubmit)
+                            .accessibilityIdentifier("loginPanel")
                         }
-                        .buttonStyle(ReadingPress())
-                        .opacity(hasAddress ? 1 : 0.45)
-                        .disabled(!hasAddress)
-                        .animation(reduceMotion ? nil : .smooth(duration: 0.24), value: hasAddress)
-                        .allowsHitTesting(!submitting)
-                        .accessibilityIdentifier("connect")
                     }
                     .frame(maxWidth: 480)
                     .padding(.horizontal, 24)
@@ -182,7 +207,7 @@ struct ConnectionView: View {
     }
 
     private var accessHint: some View {
-        Text("私有面板请填只读 App 口令").foregroundStyle(.secondary)
+        Text("私有面板可登录或填 App 口令").foregroundStyle(.secondary)
     }
 
     private var agentButton: some View {
@@ -237,11 +262,32 @@ struct ConnectionView: View {
                 } header: {
                     Text("面板")
                 } footer: {
-                    Text("只读 App 口令和自定义 UA 保存在本机钥匙串。")
+                    Text("连接信息和登录令牌保存在本机钥匙串。")
                 }
                 if let errorText {
                     Section { errorMessage(errorText) }
                 }
+                Section {
+                    if let original, let account = original.account,
+                       (try? Panel(address: address).url) == original.url {
+                        LabeledContent("已登录", value: account.username)
+                            .privacySensitive()
+                            .accessibilityIdentifier("currentAccount")
+                        Button("退出登录", role: .destructive) { confirmLogout = true }
+                            .accessibilityIdentifier("logout")
+                            .confirmationDialog("退出当前账号？", isPresented: $confirmLogout, titleVisibility: .visible) {
+                                Button("退出登录", role: .destructive) { monitor.signOut(from: original) }
+                                    .accessibilityIdentifier("confirmLogout")
+                            } message: {
+                                Text("退出后将按访客或只读 App 口令的权限重新读取面板。")
+                            }
+                    } else {
+                        Button("登录面板", systemImage: "person.crop.circle", action: showLogin)
+                            .disabled(!canSubmit)
+                            .accessibilityIdentifier("loginPanel")
+                    }
+                }
+                .disabled(submitting)
                 Section {
                     Button("移除面板", role: .destructive) { confirmRemoval = true }
                         .disabled(submitting)
@@ -326,6 +372,12 @@ struct ConnectionView: View {
             .accessibilityIdentifier("connectionIssue")
     }
 
+    private func showLogin() {
+        focused = nil
+        do { login = SignInTarget(panel: try Panel(address: address, password: secret, userAgent: userAgent)) }
+        catch { errorText = PanelError.message(for: error) }
+    }
+
     private func submit() {
         guard canSubmit else { return }
         focused = nil
@@ -335,7 +387,9 @@ struct ConnectionView: View {
 
     private func connect() async {
         do {
-            try await monitor.connect(Panel(address: address, password: secret, userAgent: userAgent))
+            let candidate = try original?.updating(address: address, password: secret, userAgent: userAgent)
+                ?? Panel(address: address, password: secret, userAgent: userAgent)
+            try await monitor.connect(candidate)
             if original != nil { dismiss() }
         } catch {
             submitting = false

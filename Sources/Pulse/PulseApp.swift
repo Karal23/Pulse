@@ -28,6 +28,12 @@ private struct PulseRoot: View {
                     .task(id: automaticRefresh) {
                         if let automaticRefresh { await monitor.watch(automaticRefresh) }
                     }
+                    .task(id: phase == .active ? panel.account?.expires : nil) {
+                        guard phase == .active, let account = panel.account else { return }
+                        do { try await Task.sleep(for: .seconds(max(0, account.expires.timeIntervalSinceNow))) }
+                        catch { return }
+                        if !Task.isCancelled { monitor.signOut(from: panel, expired: true) }
+                    }
                     #if !targetEnvironment(simulator) || !DEBUG
                     .task(id: phase == .active ? monitor.feed : nil) {
                         if phase == .active, let feed = monitor.feed { await monitor.listen(feed) }
@@ -45,6 +51,13 @@ private struct PulseRoot: View {
         .tint(.pulse)
         .preferredColorScheme(appearance.scheme)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: monitor.panel == nil)
+        .alert("登录已过期", isPresented: Binding(
+            get: { monitor.sessionExpired }, set: { monitor.sessionExpired = $0 }
+        )) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text("已退出管理员账号。可以在「设置」中重新登录。")
+        }
         .alert("无法保存设置", isPresented: Binding(
             get: { monitor.storageError != nil },
             set: { if !$0 { monitor.storageError = nil } }

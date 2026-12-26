@@ -26,6 +26,11 @@ final class PreviewProtocol: URLProtocol {
     private func respond() {
         let url = request.url!
         let host = url.host()
+        if host == "team.test" || host == "office.test" || host == "expire.test" {
+            let (status, data) = AdminPreview.response(to: request)
+            finish(status: status, data: data)
+            return
+        }
         let privileged = request.value(forHTTPHeaderField: "X-App-Password") == "sample"
         let now = Date.now.timeIntervalSince1970
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
@@ -71,14 +76,17 @@ final class PreviewProtocol: URLProtocol {
             }
         default: code = 404
         }
-        let response = HTTPURLResponse(url: url, statusCode: code, httpVersion: "HTTP/1.1",
-                                       headerFields: headers)!
+        finish(status: code, data: try! JSONSerialization.data(withJSONObject: json), headers: headers)
+    }
+
+    private func finish(status: Int, data: Data, headers: [String: String] = ["Content-Type": "application/json"]) {
+        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: try! JSONSerialization.data(withJSONObject: json))
+        client?.urlProtocol(self, didLoad: data)
         client?.urlProtocolDidFinishLoading(self)
     }
 
-    private static func dashboard(_ now: Double, host: String?) -> [String: Any] {
+    static func dashboard(_ now: Double, host: String?) -> [String: Any] {
         let live = host == "live.test"
         let quiet = host == "quiet.test"
         let healthy = host == "healthy.test" || host == "one.test" || host == "change.test"
@@ -289,7 +297,7 @@ final class PreviewProtocol: URLProtocol {
         return ["servers": rows, "sysConfig": config]
     }
 
-    private static func history(_ now: Double, hours: Int, latest: [String: Any], end: Double) -> [[String: Any]] {
+    static func history(_ now: Double, hours: Int, latest: [String: Any], end: Double) -> [[String: Any]] {
         (0...119).compactMap { i -> [String: Any]? in
             let time = end - Double(119 - i) * Double(hours) * 30
             guard time >= now - Double(hours) * 3600 else { return nil }

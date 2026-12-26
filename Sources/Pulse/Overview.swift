@@ -6,7 +6,7 @@ import PulseCore
 // of a session must not replace the destination and discard its history.
 enum HomeRoute: Hashable { case server(String, zoom: Bool) }
 
-private enum WorkspaceTab: Hashable { case home, compare, lines }
+private enum WorkspaceTab: Hashable { case home, compare, lines, admin }
 
 // Animate only the arriving content. The native bar, its scroll behavior
 // and each tab's navigation path remain in the system's hands.
@@ -52,6 +52,7 @@ struct Overview: View {
     @Environment(Monitor.self) private var monitor
     @Environment(\.colorScheme) private var scheme
     @State private var editing = false
+    @State private var login = false
     @Environment(\.ambientMotion) private var motion
     @State private var tab = WorkspaceTab.home
     @State private var path = NavigationPath()
@@ -62,7 +63,7 @@ struct Overview: View {
 
     var body: some View {
         Group {
-            if let dashboard = monitor.dashboard, !dashboard.servers.isEmpty {
+            if let dashboard = monitor.dashboard, !dashboard.servers.isEmpty || panel.account != nil {
                 workspace(dashboard)
             } else {
                 unavailable
@@ -70,6 +71,10 @@ struct Overview: View {
         }
         .sheet(isPresented: $editing) {
             ConnectionView(panel: panel)
+                .preferredColorScheme(scheme)
+        }
+        .sheet(isPresented: $login) {
+            LoginView(panel: panel)
                 .preferredColorScheme(scheme)
         }
         .onChange(of: monitor.dashboard == nil) {
@@ -88,33 +93,37 @@ struct Overview: View {
         let survey = LineSurvey(cluster: cluster, window: data.window)
         return TabView(selection: $tab) {
             Tab("总览", systemImage: "rectangle.grid.1x2.fill", value: WorkspaceTab.home) {
-                NavigationStack(path: $path) {
-                    HomeView(cluster: cluster, dashboard: data, survey: survey, cards: cards, path: $path) { section, filter in
-                        comparisonPath = NavigationPath()
-                        request = ComparisonRequest(section: section, filter: filter)
-                        tab = .compare
-                    } showLines: {
-                        linesPath = NavigationPath()
-                        tab = .lines
-                    }
-                    .modifier(TabEntry(selected: tab == .home))
-                    .navigationTitle("Pulse")
-                    .navigationSubtitle(panel.title + " · " + cluster.date.formatted(date: .omitted, time: .standard))
-                    .toolbarTitleDisplayMode(.inlineLarge)
-                    .toolbar { if path.isEmpty { ToolbarItem(placement: .topBarTrailing) { settings } } }
-                    .navigationDestination(for: HomeRoute.self) { route in
-                        switch route {
-                        case .server(let id, let zoom):
-                            let detail = ServerDetail(id: id, panel: panel, rises: survey.elevated)
-                            if zoom { detail.navigationTransition(.zoom(sourceID: id, in: cards)) }
-                            else { detail }
+                if data.servers.isEmpty {
+                    unavailable
+                } else {
+                    NavigationStack(path: $path) {
+                        HomeView(cluster: cluster, dashboard: data, survey: survey, cards: cards, path: $path) { section, filter in
+                            comparisonPath = NavigationPath()
+                            request = ComparisonRequest(section: section, filter: filter)
+                            tab = .compare
+                        } showLines: {
+                            linesPath = NavigationPath()
+                            tab = .lines
+                        }
+                        .modifier(TabEntry(selected: tab == .home))
+                        .navigationTitle("Pulse")
+                        .navigationSubtitle(panel.title + " · " + cluster.date.formatted(date: .omitted, time: .standard))
+                        .toolbarTitleDisplayMode(.inlineLarge)
+                        .toolbar { if path.isEmpty { ToolbarItem(placement: .topBarTrailing) { settings } } }
+                        .navigationDestination(for: HomeRoute.self) { route in
+                            switch route {
+                            case .server(let id, let zoom):
+                                let detail = ServerDetail(id: id, panel: panel, rises: survey.elevated)
+                                if zoom { detail.navigationTransition(.zoom(sourceID: id, in: cards)) }
+                                else { detail }
+                            }
+                        }
+                        .navigationDestination(for: String.self) { id in
+                            ServerDetail(id: id, panel: panel, rises: survey.elevated)
                         }
                     }
-                    .navigationDestination(for: String.self) { id in
-                        ServerDetail(id: id, panel: panel, rises: survey.elevated)
-                    }
+                    .environment(\.ambientMotion, motion && !editing && tab == .home)
                 }
-                .environment(\.ambientMotion, motion && !editing && tab == .home)
             }
             Tab("对比", systemImage: "chart.bar.fill", value: WorkspaceTab.compare) {
                 NavigationStack(path: $comparisonPath) {
@@ -143,6 +152,11 @@ struct Overview: View {
                 }
                 .environment(\.ambientMotion, motion && tab == .lines)
             }
+            if let client = monitor.admin {
+                Tab("管理", systemImage: "slider.horizontal.3", value: WorkspaceTab.admin) {
+                    AdminView(client: client, panel: panel, active: tab == .admin)
+                }
+            }
         }
         .tabBarMinimizeBehavior(.onScrollDown)
     }
@@ -160,7 +174,8 @@ struct Overview: View {
                     ContentUnavailableView {
                         Label("还没有服务器", systemImage: "server.rack")
                     } description: {
-                        Text(monitor.problem?.localizedDescription ?? "如果服务器已隐藏，请在面板设置中填写 App 口令。")
+                        Text(monitor.problem?.localizedDescription ?? (panel.account == nil
+                            ? "如有隐藏的服务器，请登录或填写只读 App 口令。" : "在「管理」中添加第一台服务器。"))
                     } actions: {
                         Button("刷新") { Task { await monitor.refresh() } }.disabled(monitor.refreshing)
                     }
@@ -174,7 +189,10 @@ struct Overview: View {
                     } description: {
                         Text(problem.localizedDescription)
                     } actions: {
-                        Button("面板设置") { editing = true }
+                        let canLogin = problem == .access && panel.account == nil
+                        Button(canLogin ? "登录面板" : "面板设置") {
+                            if canLogin { login = true } else { editing = true }
+                        }
                             .buttonStyle(.borderedProminent)
                             .controlSize(.large)
                         Button("重试") { Task { await monitor.refresh() } }

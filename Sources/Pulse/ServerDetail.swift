@@ -11,15 +11,10 @@ struct ServerDetail: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var period = Period.hour
-    @State private var history: LoadedHistory?
+    @State private var history: HistorySeries?
     @State private var historyError: PanelError?
     @State private var requestID = UUID()
-
-    private struct LoadedHistory {
-        let period: Period
-        let samples: [Sample]
-        let fetched: Date
-    }
+    @State private var forceRequest = false
 
     init(id: String, panel: Panel, rises: [LineSurvey.Line], focus: LineDestination? = nil) {
         self.id = id
@@ -41,10 +36,10 @@ struct ServerDetail: View {
                                        fetched: history?.fetched ?? .now)
             MachineSnapshot(dashboard: dashboard, server: server, live: window, focus: focus, rises: rises,
                            period: displayed, requestedPeriod: $period,
-                           privateAccess: !panel.password.isEmpty, loaded: history != nil,
-                           issue: historyError?.localizedDescription, retry: { requestID = UUID() })
+                           privateAccess: panel.account != nil || !panel.password.isEmpty, loaded: history != nil,
+                           issue: historyError?.localizedDescription, retry: reload)
                 .refreshable {
-                    requestID = UUID()
+                    reload()
                     await monitor.refresh()
                 }
                 .navigationTitle(server.name)
@@ -60,6 +55,7 @@ struct ServerDetail: View {
                     }
                 }
                 .onChange(of: period) {
+                    forceRequest = false
                     requestID = UUID()
                 }
                 .task(id: phase == .active ? requestID : nil) {
@@ -67,7 +63,8 @@ struct ServerDetail: View {
                     while !Task.isCancelled {
                         await loadHistory()
                         if historyError?.deniesAccess == true { return }
-                        do { try await Task.sleep(for: .seconds(60)) } catch { return }
+                        let delay = historyError == nil ? history?.expires.timeIntervalSinceNow ?? 60 : 60
+                        do { try await Task.sleep(for: .seconds(max(1, delay))) } catch { return }
                     }
                 }
         } else {
@@ -76,16 +73,30 @@ struct ServerDetail: View {
         }
     }
 
+    private func reload() {
+        forceRequest = true
+        requestID = UUID()
+    }
+
     private func loadHistory() async {
+        guard let store = monitor.history, monitor.panel == panel else { return }
         let requested = period
+        let force = forceRequest
+        forceRequest = false
         historyError = nil
         do {
-            let data = try await monitor.client.history(panel, id: id, period: requested)
+            let series = try await store.load(id: id, period: requested, force: force)
             guard !Task.isCancelled, requested == period else { return }
-            history = LoadedHistory(period: requested, samples: data, fetched: .now)
+            history = series
+        } catch is CancellationError {
+            return
         } catch {
             guard !Task.isCancelled, requested == period else { return }
             let failure = error as? PanelError ?? .network
+            if panel.account != nil, failure == .access {
+                monitor.signOut(from: panel, expired: true)
+                return
+            }
             if history?.period != requested || failure.deniesAccess {
                 history = nil
             }

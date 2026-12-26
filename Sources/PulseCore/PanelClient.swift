@@ -25,6 +25,14 @@ package struct PanelClient: Sendable {
         try await fetch(panel.request("servers"))
     }
 
+    // Public /servers responses don't say whether a restored token still works.
+    package func isSignedIn(_ panel: Panel) async throws -> Bool {
+        struct Configuration: Decodable { let authorization: Bool }
+        guard panel.account != nil else { return false }
+        let config: Configuration = try await fetch(panel.request("config"))
+        return config.authorization
+    }
+
     package func history(_ panel: Panel, id: String, period: Period) async throws -> [Sample] {
         let request = panel.request("history/all", query: [
             URLQueryItem(name: "id", value: id),
@@ -37,7 +45,7 @@ package struct PanelClient: Sendable {
 
     private struct Rejection: Decodable { let error: String }
 
-    private func fetch<T: Decodable>(_ request: URLRequest) async throws -> T {
+    func response(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let (data, response): (Data, URLResponse)
         do {
             (data, response) = try await session.data(for: request)
@@ -55,11 +63,16 @@ package struct PanelClient: Sendable {
         if http.value(forHTTPHeaderField: "cf-mitigated")?.lowercased() == "challenge" {
             throw PanelError.challenge
         }
+        if (300..<400).contains(http.statusCode) { throw PanelError.redirect }
+        return (data, http)
+    }
+
+    private func fetch<T: Decodable>(_ request: URLRequest) async throws -> T {
+        let (data, http) = try await response(for: request)
         switch http.statusCode {
         case 200:
             do { return try JSONDecoder().decode(T.self, from: data) }
             catch { throw PanelError.invalidData }
-        case 300..<400: throw PanelError.redirect
         case 401: throw PanelError.access
         case 403:
             let rejection = try? JSONDecoder().decode(Rejection.self, from: data)

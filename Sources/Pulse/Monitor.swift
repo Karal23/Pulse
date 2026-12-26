@@ -15,9 +15,14 @@ final class Monitor {
     private(set) var problem: PanelError?
     private(set) var refreshing = false
     private var lastStreamEvent: Date?
+    private var lastAttempt: Date?
+    private var failures = 0
+    private(set) var history: HistoryStore?
     var storageError: String?
+    var sessionExpired = false
 
     var panel: Panel? { saved?.panel }
+    var admin: AdminClient? { panel.flatMap { AdminClient(client: client, panel: $0) } }
     var pins: Set<String> { saved?.pins ?? [] }
 
     init() {
@@ -26,8 +31,10 @@ final class Monitor {
         configuration.protocolClasses = [PreviewProtocol.self]
         #endif
         client = PanelClient(configuration: configuration)
-        do { saved = try PanelKeychain.load() }
-        catch { storageError = PanelError.message(for: error) }
+        do {
+            saved = try PanelKeychain.load()
+            if let panel { history = HistoryStore(client: client, panel: panel) }
+        } catch { storageError = PanelError.message(for: error) }
     }
 
     func connect(_ candidate: Panel) async throws {
@@ -35,29 +42,54 @@ final class Monitor {
         try Task.checkCancellation()
         let profile = SavedPanel(panel: candidate, pins: panel?.url == candidate.url ? pins : [])
         try PanelKeychain.save(profile)
-        saved = profile
-        sessionID = UUID()
-        group = nil
+        replaceSession(profile)
         dashboard = data
         let now = Date.now
         updatedAt = now
-        traffic = Traffic()
         traffic.record(data, at: now)
+        lastAttempt = now
+    }
+
+    func signOut(from previous: Panel, expired: Bool = false) {
+        guard panel == previous, let admin else { return }
+        let guest = SavedPanel(panel: previous.signedOut(), pins: pins)
+        do {
+            try PanelKeychain.save(guest)
+        } catch {
+            storageError = PanelError.message(for: error)
+            try? PanelKeychain.remove()
+        }
+        // Drop privileged snapshots, navigation, in-flight requests and cached
+        // history synchronously, even when the next guest request will fail.
+        replaceSession(guest)
+        sessionExpired = expired
+        if !expired { Task { try? await admin.logout() } }
+    }
+
+    func adminMessage(_ error: Error, from panel: Panel) -> String {
+        if error as? AdminError == .expired { signOut(from: panel, expired: true) }
+        return AdminError.message(error)
+    }
+
+    private func replaceSession(_ profile: SavedPanel?) {
+        history?.removeAll()
+        history = profile.map { HistoryStore(client: client, panel: $0.panel) }
+        saved = profile
+        sessionID = UUID()
+        group = nil
+        dashboard = nil
+        updatedAt = nil
+        traffic = Traffic()
         problem = nil
         lastStreamEvent = nil
+        lastAttempt = nil
+        failures = 0
         refreshing = false
     }
 
     func forget() throws {
         try PanelKeychain.remove()
-        saved = nil
-        group = nil
-        dashboard = nil
-        traffic = Traffic()
-        problem = nil
-        updatedAt = nil
-        lastStreamEvent = nil
-        refreshing = false
+        replaceSession(nil)
     }
 
     func togglePin(_ id: String) {
@@ -80,23 +112,49 @@ final class Monitor {
 
     func refresh() async {
         guard let panel, !refreshing else { return }
+        if let account = panel.account, account.expires <= .now {
+            signOut(from: panel, expired: true)
+            return
+        }
+        let current = sessionID
         refreshing = true
-        defer { if self.panel == panel { refreshing = false } }
+        defer { if current == sessionID { refreshing = false } }
         do {
+            if dashboard == nil, panel.account != nil, try await !client.isSignedIn(panel) {
+                guard current == sessionID, !Task.isCancelled else { return }
+                signOut(from: panel, expired: true)
+                return
+            }
+            try Task.checkCancellation()
             var data = try await client.dashboard(panel)
-            guard self.panel == panel, !Task.isCancelled else { return }
-            if let dashboard { data.keepNewerReadings(from: dashboard) }
+            guard current == sessionID, self.panel == panel, !Task.isCancelled else { return }
+            if let dashboard {
+                data.keepNewerReadings(from: dashboard)
+                for old in dashboard.servers where data.server(id: old.id) == nil {
+                    history?.remove(server: old.id)
+                }
+            }
             dashboard = data
             let now = Date.now
             updatedAt = now
+            lastAttempt = now
+            failures = 0
             if let group, !data.groups.contains(group) { selectGroup(nil) }
             traffic.record(data, at: now, group: group)
             problem = nil
         } catch {
-            guard self.panel == panel, !Task.isCancelled, !(error is CancellationError) else { return }
+            guard current == sessionID, self.panel == panel, !Task.isCancelled, !(error is CancellationError) else { return }
+            if panel.account != nil, error as? PanelError == .access {
+                signOut(from: panel, expired: true)
+                return
+            }
+            failures += 1
+            lastAttempt = Date.now
             problem = error as? PanelError ?? .network
             if problem?.deniesAccess == true {
+                history?.removeAll()
                 dashboard = nil
+                lastStreamEvent = nil
                 group = nil
                 traffic = Traffic()
             }
@@ -104,7 +162,9 @@ final class Monitor {
     }
 
     func watch(_ panel: Panel) async {
-        if updatedAt == nil || Date.now.timeIntervalSince(updatedAt!) > 5 {
+        let retry = RefreshPolicy.dashboardInterval(streamAge: nil, empty: false, failures: failures,
+                                                     limited: problem == .status(429))
+        if lastAttempt.map({ Date.now.timeIntervalSince($0) >= retry }) ?? true {
             await refresh()
         }
         while !Task.isCancelled, self.panel == panel {
@@ -118,9 +178,15 @@ final class Monitor {
             let interval = 15
             #endif
             do { try await Task.sleep(for: .seconds(interval)) } catch { return }
-            let active = lastStreamEvent.map { Date.now.timeIntervalSince($0) < 30 } ?? false
-            let age = updatedAt.map { Date.now.timeIntervalSince($0) } ?? .infinity
-            if !active || age >= 60 { await refresh() }
+            let now = Date.now
+            let age = lastAttempt.map { now.timeIntervalSince($0) } ?? .infinity
+            #if DEBUG && targetEnvironment(simulator)
+            if interval < 15 { await refresh(); continue }
+            #endif
+            let delay = RefreshPolicy.dashboardInterval(streamAge: lastStreamEvent.map { now.timeIntervalSince($0) },
+                                                        empty: dashboard?.servers.isEmpty == true,
+                                                        failures: failures, limited: problem == .status(429))
+            if age >= delay { await refresh() }
         }
     }
 
@@ -131,7 +197,7 @@ final class Monitor {
 
     var feed: Feed? {
         guard let panel, let dashboard, problem == nil, (1...500).contains(dashboard.servers.count) else { return nil }
-        return Feed(panel: panel, ids: dashboard.servers.map(\.id))
+        return Feed(panel: panel, ids: dashboard.servers.map(\.id).sorted())
     }
 
     #if !targetEnvironment(simulator) || !DEBUG

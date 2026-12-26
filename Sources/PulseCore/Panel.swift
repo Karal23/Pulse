@@ -4,11 +4,18 @@ import FoundationNetworking
 #endif
 
 package struct Panel: Codable, Equatable, Sendable {
+    package struct Account: Codable, Equatable, Sendable {
+        package let username: String
+        package let expires: Date
+        let token: String
+    }
+
     package let url: URL
     package let password: String
+    package private(set) var account: Account?
     // Missing on profiles saved before 4.2. Keep the default out of the Keychain.
     package let userAgent: String?
-    package static let defaultUserAgent = "Pulse/4.2"
+    package static let defaultUserAgent = "Pulse/5.0"
 
     package init(address: String, password: String = "", userAgent: String = "") throws {
         let input = address.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -52,9 +59,39 @@ package struct Panel: Codable, Equatable, Sendable {
         String(url.absoluteString.dropFirst("https://".count))
     }
 
+    package func updating(address: String, password: String, userAgent: String) throws -> Self {
+        var next = try Self(address: address, password: password, userAgent: userAgent)
+        if next.url == url { next.account = account }
+        return next
+    }
+
+    func signedIn(as username: String, token: String) -> Self {
+        var panel = self
+        // CFSM sessions expire seven days after issue. The server can revoke one earlier.
+        panel.account = Account(username: username, expires: Date.now.addingTimeInterval(604800), token: token)
+        return panel
+    }
+
+    package func signedOut() -> Self {
+        var panel = self
+        panel.account = nil
+        return panel
+    }
+
     func request(_ endpoint: String, query: [URLQueryItem] = [], webSocket: Bool = false) -> URLRequest {
+        makeRequest(path: "/api/" + endpoint, query: query, webSocket: webSocket)
+    }
+
+    func adminRequest() -> URLRequest {
+        var request = makeRequest(path: "/admin/api", query: [], webSocket: false)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        return request
+    }
+
+    private func makeRequest(path: String, query: [URLQueryItem], webSocket: Bool) -> URLRequest {
         var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)!
-        parts.percentEncodedPath += "/api/" + endpoint
+        parts.percentEncodedPath += path
         if webSocket { parts.scheme = "wss" }
         if !query.isEmpty {
             parts.queryItems = query
@@ -64,6 +101,9 @@ package struct Panel: Codable, Equatable, Sendable {
         var request = URLRequest(url: parts.url!, timeoutInterval: 15)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue(userAgent ?? Self.defaultUserAgent, forHTTPHeaderField: "User-Agent")
+        if let account, account.expires > .now {
+            request.setValue("Bearer " + account.token, forHTTPHeaderField: "Authorization")
+        }
         if !password.isEmpty {
             request.setValue(password, forHTTPHeaderField: "X-App-Password")
         }
@@ -91,7 +131,7 @@ package enum PanelError: LocalizedError, Equatable {
         case .https: "请使用以 https:// 开头的安全地址。"
         case .invalidPassword: "App 口令中不能包含换行或控制字符。"
         case .invalidUserAgent: "请检查字符是否符合面板的 UA 规则，最多 100 个字符。"
-        case .access: "请核对面板「安全设置」中的 App 口令。"
+        case .access: "请登录面板或核对只读 App 口令。"
         case .turnstile: "面板已开启人机验证，请核对 App 口令。"
         case .challenge: "Cloudflare 要求浏览器验证。若站点有指定的 User-Agent，请核对后重试。"
         case .forbidden: "站点拒绝了访问。请核对 App 口令和站点的访问规则。"
