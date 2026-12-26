@@ -202,6 +202,25 @@ private func decode<T: Decodable>(_ json: String, into: T.Type) throws -> T {
     #expect(HistoryWindow(history: [], server: server, period: .hour, fetched: end).sample(at: 1) == nil)
 }
 
+@Test func cursorUsesEarlierTieAndNeverSubstitutesAdjacentValues() throws {
+    let history = try decode("""
+    [{"timestamp":1799996400,"cpu":20},{"timestamp":1799997000,"disk_read_iops":0},
+     {"timestamp":1799998200,"cpu":0},{"timestamp":1800000000,"cpu":9}]
+    """, into: [Sample].self)
+    let server = try decode(#"{"id":"a"}"#, into: Server.self)
+    let window = HistoryWindow(history: history, server: server, period: .hour, fetched: history[3].date)
+    let cpu = try #require(window.trends[.cpu])
+    #expect(window.additional == [.reads])
+    #expect(window.sample(at: -1) == history[0])
+    #expect(window.sample(at: 1.2) == history[3])
+    #expect(window.sample(at: 1.0 / 3) == history[1])
+    #expect(window.sample(at: 0.34) == history[2])
+    #expect(cpu.point(at: history[1].date) == nil)
+    #expect(cpu.point(at: history[2].date)?.value == 0)
+    #expect(cpu.closest(to: history[0].date.addingTimeInterval(900))?.value == 20)
+    #expect(window.trends[.disk]?.point(at: history[0].date) == nil)
+}
+
 @Test func trafficTracksOnlineRatesWithoutFillingGaps() throws {
     let snapshot = try decode("""
     {"servers":[{"id":"a","last_updated":1700000000,"net_in_speed":200,"net_out_speed":1},

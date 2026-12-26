@@ -44,7 +44,7 @@ struct HomeView: View {
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
             }
-            shortcuts
+            shortcuts(count: servers.count)
                 .listRowInsets(.horizontal, 22)
                 .listRowInsets(.vertical, 0)
                 .listRowSeparator(.hidden)
@@ -55,7 +55,7 @@ struct HomeView: View {
                     .listRowSeparator(.hidden)
             }
             ForEach(servers) { server in
-                ServerLink(server: server, online: server.isOnline(at: cluster.date), dashboard: dashboard,
+                ServerLink(server: server, online: server.isOnline(at: cluster.date), day: cluster.billingDay, dashboard: dashboard,
                            style: .home(cards), rise: rises[server.id], path: $path)
                     .listRowInsets(.horizontal, 16)
                     .listRowInsets(.vertical, 5)
@@ -99,13 +99,13 @@ struct HomeView: View {
         }
     }
 
-    private var shortcuts: some View {
+    private func shortcuts(count: Int) -> some View {
         let large = type.isAccessibilitySize
         let layout = large ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
                            : AnyLayout(HStackLayout(spacing: 8))
         return layout {
             HStack(spacing: 12) {
-                Text(search.isEmpty ? "服务器" : "找到 \(results.count) 台")
+                Text(search.isEmpty ? "服务器" : "找到 \(count) 台")
                     .font(.title3.bold()).accessibilityAddTraits(.isHeader)
                     .layoutPriority(1)
                 if search.isEmpty && cluster.outsideIssues > 0 {
@@ -244,7 +244,7 @@ private struct HomeDigest: View {
         let download = cluster.transfer(.download)
         let upload = cluster.transfer(.upload)
         let month = cluster.monthlyTraffic
-        let leader = cluster.mainTransfer
+        let hasPlans = cluster.members.contains { $0.plan.limit != nil || $0.plan.expiry != nil }
         let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
                              : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
         return VStack(alignment: .leading, spacing: 4) {
@@ -263,7 +263,7 @@ private struct HomeDigest: View {
             }
             .accessibilityHint("查看各台的网速和流量统计")
             .accessibilityIdentifier("homeTraffic")
-            if let leader, !cluster.members.contains(where: { $0.plan.limit != nil || $0.plan.expiry != nil }) {
+            if !hasPlans, let leader = cluster.mainTransfer {
                 Button { path.append(leader.server.id) } label: {
                     let text = leader.metric == .upload ? "的上传占比" : "的下载占比"
                     let percent = Format.share(leader.percent)
@@ -291,7 +291,7 @@ private struct HomeDigest: View {
                                     Format.share(leader.percent))
                 .accessibilityHint("查看这台服务器")
                 .accessibilityIdentifier("flowInsight")
-            } else if cluster.online.count > 1 && !cluster.members.contains(where: { $0.plan.limit != nil || $0.plan.expiry != nil }) {
+            } else if !hasPlans && cluster.online.count > 1 {
                 let active = cluster.online.filter {
                     ($0.metrics.value(.download) ?? 0) > 0 || ($0.metrics.value(.upload) ?? 0) > 0
                 }

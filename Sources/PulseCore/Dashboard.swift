@@ -1,6 +1,6 @@
 import Foundation
 
-package struct Server: Decodable, Identifiable, Sendable {
+package struct Server: Decodable, Identifiable, Equatable, Sendable {
     package let id: String
     package let name: String
     package let group: String?
@@ -77,7 +77,7 @@ package struct Server: Decodable, Identifiable, Sendable {
     }
 }
 
-package struct LatencyPoint: Decodable, Sendable {
+package struct LatencyPoint: Decodable, Equatable, Sendable {
     package let date: Date
     package let values: [Probe: Double]
 
@@ -95,7 +95,7 @@ package struct LatencyPoint: Decodable, Sendable {
 
 // A zero in the loss window is a real measurement. The same value in the ping
 // window is unavailable, including when the entire sample was lost.
-package struct LossPoint: Decodable, Sendable {
+package struct LossPoint: Decodable, Equatable, Sendable {
     package let date: Date
     package let values: [Probe: Double]
 
@@ -119,7 +119,8 @@ package struct Report: Decodable, Sendable {
 package struct Dashboard: Decodable, Sendable {
     package private(set) var servers: [Server]
     package let window: ProbeWindow
-    private let names: [Probe: String]
+    package let groups: [String]
+    package let probeNames: [Probe: String]
     private let positions: [String: Int]
 
     private enum CodingKeys: CodingKey { case servers, latestReportUpdates, sysConfig }
@@ -133,12 +134,13 @@ package struct Dashboard: Decodable, Sendable {
         }
         self.positions = positions
         servers = hosts
+        groups = Set(hosts.map(\.groupKey)).sorted()
         let config = try? fields.nestedContainer(keyedBy: Key.self, forKey: .sysConfig)
         if let config {
             for index in servers.indices { servers[index].plan.applyVisibility(config) }
         }
         window = (try? config?.decode(ProbeWindow.self, forKey: Key("latency_window"))) ?? ProbeWindow()
-        names = Dictionary(uniqueKeysWithValues: Probe.allCases.map {
+        probeNames = Dictionary(uniqueKeysWithValues: Probe.allCases.map {
             ($0, config?.string($0.nameKey) ?? $0.defaultName)
         })
         if let reports = try fields.decodeIfPresent([Report].self, forKey: .latestReportUpdates) {
@@ -146,7 +148,7 @@ package struct Dashboard: Decodable, Sendable {
         }
     }
 
-    package func name(for probe: Probe) -> String { names[probe] ?? probe.defaultName }
+    package func name(for probe: Probe) -> String { probeNames[probe] ?? probe.defaultName }
 
     package func server(id: String) -> Server? {
         positions[id].map { servers[$0] }
@@ -175,5 +177,26 @@ package struct Dashboard: Decodable, Sendable {
         for host in previous.servers {
             if let index = positions[host.id] { servers[index].keepNewerReadings(from: host) }
         }
+    }
+}
+
+// Keep all tabs on the same observation. Navigation and sheet changes don't
+// rebuild the cluster, and selected history remains a value snapshot.
+package struct DashboardSnapshot: Sendable {
+    package private(set) var dashboard: Dashboard
+    package private(set) var cluster: Cluster
+    package private(set) var survey: LineSurvey
+
+    package init(_ dashboard: Dashboard, at date: Date, group: String?) {
+        self.dashboard = dashboard
+        cluster = Cluster(dashboard, at: date, group: group)
+        survey = LineSurvey(cluster: cluster, window: dashboard.window)
+    }
+
+    package mutating func apply(_ reports: [Report], at date: Date) {
+        dashboard.apply(reports)
+        let previous = cluster
+        cluster = Cluster(dashboard, at: date, group: previous.group)
+        survey.update(from: previous, to: cluster, dashboard: dashboard, changed: Set(reports.map(\.serverId)))
     }
 }

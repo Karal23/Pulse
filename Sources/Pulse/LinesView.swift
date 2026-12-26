@@ -96,9 +96,8 @@ struct LinesView: View {
         .refreshable {
             selection = nil
             await monitor.refresh()
-            if let data = monitor.dashboard {
-                let scope = Cluster(data, at: monitor.lastContact ?? .now, group: monitor.group)
-                capture(scope, LineSurvey(cluster: scope, window: data.window))
+            if let latest = monitor.snapshot {
+                capture(latest.cluster, latest.survey)
             }
         }
         .onAppear {

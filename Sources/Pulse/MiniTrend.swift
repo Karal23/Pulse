@@ -2,7 +2,7 @@
 import SwiftUI
 import PulseCore
 
-// The chart's row exposes its values to VoiceOver. The canvas is only the
+// The chart's row exposes its values to VoiceOver. The line is only the
 // visual trace; every plotted point comes from a time-stamped observation.
 struct MiniTrend: View {
     let trend: Trend
@@ -15,85 +15,122 @@ struct MiniTrend: View {
     var flipped = false
 
     var body: some View {
+        if let first = trend.points.first, let last = trend.points.last {
+            let axes = TrendGeometry(time: timeRange ?? first.date...last.date,
+                                 bounds: scale ?? 0...max(1, trend.peak?.value ?? 1), flipped: flipped)
+            MiniTrace(points: trend.points, color: color, axes: axes, grid: grid)
+                .equatable()
+                .overlay {
+                    Canvas { context, size in
+                        if let cursor {
+                            let x = axes.x(cursor, in: size)
+                            var rule = Path()
+                            rule.move(to: CGPoint(x: x, y: 0))
+                            rule.addLine(to: CGPoint(x: x, y: size.height))
+                            context.stroke(rule, with: .color(.primary.opacity(0.55)), lineWidth: 1)
+                        }
+                        let point = if let cursor { trend.point(at: cursor) } else { markLatest ? last : nil }
+                        if let point {
+                            let position = axes.position(point, in: size)
+                            let radius: CGFloat = cursor == nil ? 3 : 3.5
+                            let rect = CGRect(x: position.x - radius, y: position.y - radius,
+                                              width: radius * 2, height: radius * 2)
+                            if cursor != nil {
+                                context.fill(Path(ellipseIn: rect.insetBy(dx: -1.5, dy: -1.5)), with: .color(.surface))
+                            }
+                            context.fill(Path(ellipseIn: rect), with: .color(color))
+                        }
+                    }
+                    .allowsHitTesting(false)
+                }
+                .accessibilityHidden(true)
+        } else {
+            Color.clear
+        }
+    }
+}
+
+struct TrendGeometry: Equatable {
+    let time: ClosedRange<Date>
+    let bounds: ClosedRange<Double>
+    let flipped: Bool
+
+    func bottom(_ size: CGSize) -> CGFloat { flipped ? 4 : size.height - 4 }
+
+    func x(_ date: Date, in size: CGSize) -> CGFloat {
+        let duration = max(0.001, time.upperBound.timeIntervalSince(time.lowerBound))
+        let offset = date.timeIntervalSince(time.lowerBound) / duration
+        return 4 + offset * (size.width - 8)
+    }
+
+    func y(_ value: Double, in size: CGSize) -> CGFloat {
+        let range = max(0.001, bounds.upperBound - bounds.lowerBound)
+        let fraction = (value - bounds.lowerBound) / range
+        return bottom(size) + (flipped ? 1 : -1) * fraction * (size.height - 8)
+    }
+
+    func position(_ point: Trend.Point, in size: CGSize) -> CGPoint {
+        CGPoint(x: x(point.date, in: size), y: y(point.value, in: size))
+    }
+
+    // Share the exact geometry and gaps between compact and expanded charts.
+    func paths(for points: [Trend.Point], in size: CGSize) -> (line: Path, fill: Path, dots: Path) {
+        var line = Path(), fill = Path(), dots = Path()
+        let base = bottom(size)
+        for i in points.indices {
+            let point = points[i]
+            let start = i == 0 || points[i - 1].segment != point.segment
+            let end = i + 1 == points.count || points[i + 1].segment != point.segment
+            let position = self.position(point, in: size)
+            if start && end {
+                dots.addEllipse(in: CGRect(x: position.x - 1.8, y: position.y - 1.8, width: 3.6, height: 3.6))
+                continue
+            }
+            if start {
+                line.move(to: position)
+                fill.move(to: CGPoint(x: position.x, y: base))
+            } else {
+                line.addLine(to: position)
+            }
+            fill.addLine(to: position)
+            if end {
+                fill.addLine(to: CGPoint(x: position.x, y: base))
+                fill.closeSubpath()
+            }
+        }
+        return (line, fill, dots)
+    }
+}
+
+private struct MiniTrace: View, Equatable {
+    let points: [Trend.Point]
+    let color: Color
+    let axes: TrendGeometry
+    let grid: Bool
+
+    var body: some View {
+        // Canvas supplies the interpolated size while the scale inset changes.
         Canvas { context, size in
-            guard let first = trend.points.first, let last = trend.points.last else { return }
-            let time = timeRange ?? first.date...last.date
-            let duration = max(0.001, time.upperBound.timeIntervalSince(time.lowerBound))
-            let bounds = scale ?? 0...max(1, trend.peak?.value ?? 1)
-            let range = max(0.001, bounds.upperBound - bounds.lowerBound)
-            let margin: CGFloat = 4
-            let height = size.height - margin * 2
-            let bottom = flipped ? margin : size.height - margin
-            func x(_ date: Date) -> CGFloat {
-                let offset = date.timeIntervalSince(time.lowerBound) / duration
-                return margin + CGFloat(offset) * (size.width - margin * 2)
-            }
-            func position(_ point: Trend.Point) -> CGPoint {
-                let fraction = (point.value - bounds.lowerBound) / range
-                return CGPoint(x: x(point.date), y: bottom + (flipped ? 1 : -1) * CGFloat(fraction) * height)
-            }
+            let paths = axes.paths(for: points, in: size)
             if grid {
                 var ticks = Path()
                 for i in 1...3 {
-                    let tick = margin + CGFloat(i) * (size.width - margin * 2) / 4
-                    ticks.move(to: CGPoint(x: tick, y: margin))
-                    ticks.addLine(to: CGPoint(x: tick, y: size.height - margin))
+                    let x = 4 + CGFloat(i) * (size.width - 8) / 4
+                    ticks.move(to: CGPoint(x: x, y: 4))
+                    ticks.addLine(to: CGPoint(x: x, y: size.height - 4))
                 }
                 context.stroke(ticks, with: .color(.secondary.opacity(0.24)),
                                style: StrokeStyle(lineWidth: 0.7, dash: [2, 3]))
             }
-            let fill = GraphicsContext.Shading.linearGradient(
+            let bottom = axes.bottom(size)
+            context.fill(paths.fill, with: .linearGradient(
                 Gradient(colors: [color.opacity(0.34), color.opacity(0.035)]),
                 startPoint: CGPoint(x: 0, y: size.height - bottom), endPoint: CGPoint(x: 0, y: bottom)
-            )
-            func dot(_ point: CGPoint, radius: CGFloat) -> Path {
-                Path(ellipseIn: CGRect(x: point.x - radius, y: point.y - radius,
-                                       width: radius * 2, height: radius * 2))
-            }
-            var line = Path()
-            var start = position(first)
-            var previous = first
-            func drawSegment() {
-                let end = position(previous)
-                if start.x == end.x {
-                    context.fill(dot(start, radius: 1.8), with: .color(color))
-                    return
-                }
-                var shade = line
-                shade.addLine(to: CGPoint(x: end.x, y: bottom))
-                shade.addLine(to: CGPoint(x: start.x, y: bottom))
-                shade.closeSubpath()
-                context.fill(shade, with: fill)
-                context.stroke(line, with: .color(color),
-                               style: StrokeStyle(lineWidth: grid ? 1.9 : 1.55, lineCap: .round, lineJoin: .round))
-            }
-            line.move(to: start)
-            for point in trend.points.dropFirst() {
-                if point.segment != previous.segment {
-                    drawSegment()
-                    start = position(point)
-                    line = Path()
-                    line.move(to: start)
-                } else {
-                    line.addLine(to: position(point))
-                }
-                previous = point
-            }
-            drawSegment()
-            if let cursor {
-                var rule = Path()
-                rule.move(to: CGPoint(x: x(cursor), y: 0))
-                rule.addLine(to: CGPoint(x: x(cursor), y: size.height))
-                context.stroke(rule, with: .color(.primary.opacity(0.55)), lineWidth: 1)
-                if let point = trend.points.first(where: { $0.date == cursor }) {
-                    context.fill(dot(position(point), radius: 5), with: .color(.surface))
-                    context.fill(dot(position(point), radius: 3.5), with: .color(color))
-                }
-            } else if markLatest {
-                context.fill(dot(position(last), radius: 3), with: .color(color))
-            }
+            ))
+            context.stroke(paths.line, with: .color(color),
+                           style: StrokeStyle(lineWidth: grid ? 1.9 : 1.55, lineCap: .round, lineJoin: .round))
+            context.fill(paths.dots, with: .color(color))
         }
-        .accessibilityHidden(true)
     }
 }
 

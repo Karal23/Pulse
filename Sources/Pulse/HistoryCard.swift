@@ -10,7 +10,6 @@ struct HistoryCard: View {
     let trend: Trend
     let window: HistoryWindow
     let cursor: Date?
-    let opening: Bool
     let scaleWidth: CGFloat
     let inspect: (Double) -> Void
     let jump: (Date) -> Void
@@ -19,13 +18,6 @@ struct HistoryCard: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     private var wide: Bool { heightClass == .compact && typeSize < .xxLarge }
-
-    private struct Reading {
-        let point: Trend.Point
-        let metric: Metric
-        var label: Text { Text(point.date, format: .dateTime.month().day().hour().minute().second()) }
-        var spokenValue: String { Format.metric(metric, point.value) }
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -94,119 +86,120 @@ struct HistoryCard: View {
         .minimumScaleFactor(0.8)
     }
 
-    @ViewBuilder private var timeline: some View {
-        if opening {
-            let scale = TrendScale(metric: metric, peak: trend.peak?.value ?? 0)
-            MiniTrend(trend: trend, color: metric.traceColor(for: trend), timeRange: window.domain,
-                      scale: 0...scale.maximum, cursor: cursor, markLatest: window.latest.value(metric) != nil)
-                .padding(.trailing, scaleWidth)
-                .padding(.top, -4)
-                .padding(.bottom, typeSize >= .xxLarge ? 26 : 18)
-                .frame(height: wide ? 120 : 160)
-        } else {
-            plot
-        }
-    }
-
-    private var plot: some View {
+    private var timeline: some View {
         let color = metric.traceColor(for: trend)
         let scale = TrendScale(metric: metric, peak: trend.peak?.value ?? 0)
-        let domain = window.domain
-        let end = domain.upperBound
-        let readings = trend.points.map { Reading(point: $0, metric: metric) }
-        return Chart {
-            AreaPlot(readings, x: .value("时间", \.point.date), y: .value("数值", \.point.value),
-                     series: .value("段", \.point.segment), stacking: .unstacked)
-                .foregroundStyle(LinearGradient(colors: [color.opacity(0.28), color.opacity(0.02)],
-                                                startPoint: .top, endPoint: .bottom))
-                .accessibilityHidden(true)
-            LinePlot(readings, x: .value("时间", \.point.date), y: .value("数值", \.point.value),
-                     series: .value("段", \.point.segment))
-                .accessibilityLabel(\.label)
-                .accessibilityValue(\.spokenValue)
-                .lineStyle(StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
-                .foregroundStyle(color)
-            if let marker = trend.points.last, marker.date == window.latestDate {
-                PointMark(x: .value("时间", marker.date), y: .value("数值", marker.value))
-                    .symbolSize(34)
-                    .foregroundStyle(color)
-                    .accessibilityHidden(true)
-            }
-        }
-        .chartXScale(domain: domain, range: .plotDimension(startPadding: 4, endPadding: 4))
-        .chartYScale(domain: 0...scale.maximum, range: .plotDimension(startPadding: 5, endPadding: 5))
-        .chartYAxis {
-            AxisMarks(values: scale.ticks) { _ in
-                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [3,3]))
-            }
-        }
-        .chartXAxis {
-            AxisMarks(values: tickDates(endingAt: end)) { axis in
-                AxisTick(length: 4)
-                AxisValueLabel(anchor: .top) {
-                    if let date = axis.as(Date.self) {
-                        Text(date, format: period == .week ? .dateTime.month(.twoDigits).day(.twoDigits) :
-                                         .dateTime.hour().minute())
-                            .font(.caption2).monospacedDigit()
-                    }
-                }
-            }
-        }
-        .chartOverlay { proxy in
-            GeometryReader { geometry in
-                if let plot = proxy.plotFrame {
-                    let frame = geometry[plot]
-                    let origin = frame.minX + 4
-                    let width = max(1, frame.width - 8)
-                    ForEach(scale.ticks, id: \.self) { value in
-                        if let y = proxy.position(forY: value) {
-                            Text(Format.decimal(value / scale.divisor, digits: 2) + scale.unit)
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1).minimumScaleFactor(0.72)
-                                .frame(width: scaleWidth, alignment: .leading)
-                                .position(x: frame.maxX + scaleWidth * 0.5, y: frame.minY + y)
-                                .accessibilityHidden(true)
+        let axes = TrendGeometry(time: window.domain, bounds: 0...scale.maximum, flipped: false)
+        return HistoryPlot(period: period, metric: metric, trend: trend, scale: scale,
+                           axes: axes, scaleWidth: scaleWidth, latestDate: window.latestDate)
+            .equatable()
+            .overlay {
+                GeometryReader { geometry in
+                    let size = geometry.size
+                    if let cursor {
+                        let column = axes.x(cursor, in: size)
+                        Path { line in
+                            line.move(to: CGPoint(x: column, y: 0))
+                            line.addLine(to: CGPoint(x: column, y: size.height))
                         }
-                    }
-                    // Dragging moves only the overlay. Rebuilding the chart's
-                    // marks per event can put its selection behind the labels.
-                    if let cursor, let x = proxy.position(forX: cursor) {
-                        let column = frame.minX + x
-                        let value = trend.points.first(where: { $0.date == cursor })?.value
-                        let ordinate = value.flatMap { proxy.position(forY: $0) }
-                        Canvas { context, _ in
-                            var line = Path()
-                            line.move(to: CGPoint(x: column, y: frame.minY))
-                            line.addLine(to: CGPoint(x: column, y: frame.maxY))
-                            context.stroke(line, with: .color(.pulse), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                            if let ordinate {
-                                let dot = CGRect(x: column - 5, y: frame.minY + ordinate - 5, width: 10, height: 10)
-                                context.fill(Path(ellipseIn: dot.insetBy(dx: -2, dy: -2)), with: .color(.surface))
-                                context.fill(Path(ellipseIn: dot), with: .color(color))
-                            }
+                        .stroke(Color.pulse, style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                        if let point = trend.point(at: cursor) {
+                            let y = axes.y(point.value, in: size)
+                            let dot = CGRect(x: column - 5, y: y - 5, width: 10, height: 10)
+                            Path(ellipseIn: dot.insetBy(dx: -2, dy: -2)).fill(Color.surface)
+                            Path(ellipseIn: dot).fill(color)
                         }
-                        .accessibilityHidden(true)
                     }
                     Rectangle().fill(.clear)
                         .contentShape(.rect)
                         .onTapGesture { location in
-                            if frame.contains(location) {
-                                inspect((location.x - origin) / width)
-                            }
+                            inspect((location.x - 4) / max(1, size.width - 8))
                         }
-                        .gesture(ScrubGesture { x in
-                            inspect((x - origin) / width)
-                        })
+                        .gesture(ScrubGesture { x in inspect((x - 4) / max(1, size.width - 8)) })
                 }
+                .accessibilityHidden(true)
+            }
+            .padding(.trailing, scaleWidth)
+            .padding(.bottom, typeSize >= .xxLarge ? 26 : 18)
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .frame(height: wide ? 120 : 160)
+            .accessibilityLabel(metric.title(in: dashboard) + "趋势")
+            .accessibilityHint("点按或横拖以同步查看各项读数")
+    }
+}
+
+// Use the same trace from the first frame through dismissal. Only the cursor
+// changes during inspection. Swift Charts supplies the accessible data series.
+private struct HistoryPlot: View, Equatable {
+    let period: Period
+    let metric: Metric
+    let trend: Trend
+    let scale: TrendScale
+    let axes: TrendGeometry
+    let scaleWidth: CGFloat
+    let latestDate: Date?
+
+    private struct Reading {
+        let point: Trend.Point
+        let metric: Metric
+        var label: Text { Text(point.date, format: .dateTime.month().day().hour().minute().second()) }
+        var spokenValue: String { Format.metric(metric, point.value) }
+    }
+
+    var body: some View {
+        let color = metric.traceColor(for: trend)
+        let dates = tickDates(endingAt: axes.time.upperBound)
+        GeometryReader { geometry in
+            let size = geometry.size
+            ForEach(scale.ticks, id: \.self) { value in
+                let y = axes.y(value, in: size)
+                Path { line in
+                    line.move(to: CGPoint(x: 0, y: y))
+                    line.addLine(to: CGPoint(x: size.width, y: y))
+                }
+                .stroke(.secondary.opacity(0.45), style: StrokeStyle(lineWidth: 0.5, dash: [3, 3]))
+                Text(Format.decimal(value / scale.divisor, digits: 2) + scale.unit)
+                    .frame(width: scaleWidth, alignment: .leading)
+                    .position(x: size.width + scaleWidth * 0.5, y: y)
+            }
+            ForEach(dates, id: \.self) { date in
+                let x = axes.x(date, in: size)
+                Rectangle().fill(.secondary.opacity(0.45))
+                    .frame(width: 0.5, height: 4)
+                    .position(x: x, y: size.height - 2)
+                Text(date, format: period == .week ? .dateTime.month(.twoDigits).day(.twoDigits) :
+                                     .dateTime.hour().minute())
+                    .frame(width: size.width * 0.22)
+                    .position(x: x, y: size.height + 11)
+            }
+            // Retained paths stay in the outgoing view until its transition ends.
+            let paths = axes.paths(for: trend.points, in: size)
+            paths.fill.fill(LinearGradient(colors: [color.opacity(0.28), color.opacity(0.02)],
+                                          startPoint: .top, endPoint: .bottom))
+            paths.line.stroke(color, style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
+            paths.dots.fill(color)
+            if let marker = trend.points.last, marker.date == latestDate {
+                Circle().fill(color).frame(width: 6.5, height: 6.5)
+                    .position(axes.position(marker, in: size))
             }
         }
-        .chartLegend(.hidden)
-        .padding(.trailing, scaleWidth)
-        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        .frame(height: wide ? 120 : 160)
-        .accessibilityLabel(metric.title(in: dashboard) + "趋势")
-        .accessibilityHint("点按或横拖以同步查看各项读数")
+        .font(.caption2.monospacedDigit())
+        .foregroundStyle(.secondary)
+        .lineLimit(1).minimumScaleFactor(0.72)
+        .accessibilityRepresentation {
+            let readings = trend.points.map { Reading(point: $0, metric: metric) }
+            Chart {
+                LinePlot(readings, x: .value("时间", \.point.date), y: .value("数值", \.point.value),
+                         series: .value("段", \.point.segment))
+                    .accessibilityLabel(\.label)
+                    .accessibilityValue(\.spokenValue)
+            }
+            .chartXScale(domain: axes.time, range: .plotDimension(startPadding: 4, endPadding: 4))
+            .chartYScale(domain: axes.bounds, range: .plotDimension(startPadding: 4, endPadding: 4))
+            .chartXAxis(.hidden)
+            .chartYAxis(.hidden)
+            .chartLegend(.hidden)
+        }
     }
 
     private func tickDates(endingAt end: Date) -> [Date] {

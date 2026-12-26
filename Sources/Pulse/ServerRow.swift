@@ -9,10 +9,11 @@ extension Server {
 }
 
 struct ServerLink: View {
-    enum Style { case home(Namespace.ID), compact, complete }
+    enum Style: Equatable { case home(Namespace.ID), compact, complete }
 
     let server: Server
     let online: Bool
+    let day: Date
     let dashboard: Dashboard
     let style: Style
     let rise: LineSurvey.Line?
@@ -43,7 +44,8 @@ struct ServerLink: View {
 
     @ViewBuilder private var link: some View {
         let content = ServerRow(server: server, online: online, pinned: pinned,
-                                dashboard: dashboard, style: style, rise: rise, date: monitor.lastContact ?? .now)
+                                dashboard: dashboard, style: style, rise: rise, date: day)
+            .equatable()
         if case .home(let cards) = style {
             NavigationLink(value: HomeRoute.server(server.id, zoom: !reduced)) {
                 content.padding(.horizontal, 16)
@@ -69,7 +71,7 @@ struct ServerLink: View {
     }
 }
 
-private struct ServerRow: View {
+private struct ServerRow: View, Equatable {
     let server: Server
     let online: Bool
     let pinned: Bool
@@ -81,6 +83,14 @@ private struct ServerRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .headline) private var onlineDotSize: CGFloat = 9
+
+    // The only panel-wide input to this row is the probe labels. Reports
+    // from other servers must not rebuild its measurements or VoiceOver text.
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.server == rhs.server && lhs.online == rhs.online && lhs.pinned == rhs.pinned &&
+            lhs.style == rhs.style && lhs.rise == rhs.rise && lhs.date == rhs.date &&
+            lhs.dashboard.probeNames == rhs.dashboard.probeNames
+    }
 
     private var flagged: Bool { online && server.metrics.needsAttention }
     private var probes: [Probe] { server.metrics.activeProbes }

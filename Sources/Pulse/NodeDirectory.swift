@@ -98,7 +98,7 @@ struct NodeDirectory: View {
                                 .listRowInsets(.vertical, 0)
                             if section == .resources {
                                 ForEach(rows.enumerated(), id: \.offset) { _, server in
-                                    ServerLink(server: server, online: server.isOnline(at: cluster.date),
+                                    ServerLink(server: server, online: server.isOnline(at: cluster.date), day: cluster.billingDay,
                                                dashboard: dashboard, style: stacked || fullReadings ? .complete : .compact,
                                                rise: rises[server.id], path: $path)
                                         .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
@@ -358,9 +358,12 @@ struct NodeDirectory: View {
 
     private func comparison(_ section: ComparisonSection, rows: [Server]) -> some View {
         let columns = columns(section)
-        let samples = columns.map { column in rows.compactMap { column.value($0, at: cluster.date) } }
-        let totals = samples.map { $0.reduce(0, +) }
-        let maxima = samples.map { $0.max() }
+        let totals = section == .network ? columns.map { column in
+            rows.compactMap { column.value($0, at: cluster.date) }.reduce(0, +)
+        } : []
+        let maxima = section.primary ? [] : columns.map { column in
+            rows.compactMap { column.value($0, at: cluster.date) }.max()
+        }
         let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
                              : AnyLayout(HStackLayout(spacing: section.columnSpacing))
         return ForEach(rows.enumerated(), id: \.offset) { _, server in
@@ -402,11 +405,12 @@ struct NodeDirectory: View {
         sortKey = key
         guard let key else { ranks = [:]; return }
         // Freeze row positions across reports, and share one order across tables.
-        let sorted = data.servers.sorted { a, b in
-            guard let left = key.value(a, at: date) else { return false }
-            guard let right = key.value(b, at: date) else { return true }
+        let today = key == .expiry ? ServicePlan.calendar.startOfDay(for: date).timeIntervalSinceReferenceDate : 0
+        let values = data.servers.map { (id: $0.id, value: key.value($0, at: date)) }
+        let sorted = values.sorted { a, b in
+            guard let left = a.value else { return false }
+            guard let right = b.value else { return true }
             if key == .expiry {
-                let today = ServicePlan.calendar.startOfDay(for: date).timeIntervalSinceReferenceDate
                 if (left < today) != (right < today) { return left >= today }
                 if left < today { return left > right }
             }

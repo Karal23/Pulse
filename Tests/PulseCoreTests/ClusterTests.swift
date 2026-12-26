@@ -191,6 +191,45 @@ private func samplePanel() throws -> Dashboard {
     #expect(scoped.resource(.cpu).leaders.count == 2)
 }
 
+@Test func liveSurveyTracksProbeChangesWithoutMovingInspectedHistory() throws {
+    let data = try JSONDecoder().decode(Dashboard.self, from: Data("""
+    {"servers":[
+      {"id":"a","last_updated":1800000000,"ping_ct":28,"loss_ct":0,
+       "ping":[{"ts":1799998200,"ct":26},{"ts":1799998560,"ct":28},{"ts":1799998920,"ct":27},
+               {"ts":1799999280,"ct":26},{"ts":1799999640,"ct":25}],"loss":[{"ts":1799999640,"ct":8}]},
+      {"id":"b","last_updated":1800000000,"server_group":"other","loss_cu":0}]}
+    """.utf8))
+    var live = DashboardSnapshot(data, at: contact, group: "")
+    let inspected = live.survey
+
+    func send(_ time: Int, _ metrics: String, server: String = "a") throws {
+        let event = try JSONDecoder().decode(Report.self, from: Data("""
+        {"serverId":"\(server)","samples":[{"ts":\(time),"data":{\(metrics)}}]}
+        """.utf8))
+        live.apply([event], at: Date(timeIntervalSince1970: Double(time)))
+        let reference = LineSurvey(cluster: live.cluster, window: data.window)
+        #expect(live.survey.lines.map(\.id) == reference.lines.map(\.id))
+        #expect(live.survey.lines.map(\.latest) == reference.lines.map(\.latest))
+        #expect(live.survey.lines.map(\.history) == reference.lines.map(\.history))
+        #expect(live.survey.current.observed == reference.current.observed)
+    }
+
+    try send(1800000001, #""ping_ct":70,"loss_ct":10,"cpu":91"#)
+    #expect(live.survey.elevated.first?.server.metrics.value(.cpu) == 91)
+    #expect(live.survey.current.affected == 1)
+    #expect(inspected.current.affected == 0 && inspected.lines.first?.latest.ping == 28)
+    #expect(live.survey.history.last?.affected == 1)
+    try send(1800000002, #""loss_ct":100"#)
+    #expect(live.survey.elevated.isEmpty && live.survey.current.fullLoss == 1)
+    try send(1800000003, #""loss_ct":false,"loss_cu":0"#)
+    #expect(live.survey.lines.map(\.active) == [false, true])
+    try send(1800000303, #""loss_cu":20"#, server: "b")
+    #expect(live.cluster.outsideIssues == 1)
+    #expect(live.survey.lines.map(\.active) == [false])
+    try send(1800000304, #""ping_ct":23,"loss_ct":0"#)
+    #expect(live.survey.lines.first?.latest.ping == 23)
+}
+
 @Test func drillDownRequiresTheSameLineInsideTheSelectedBucket() throws {
     let data = try samplePanel()
     let server = try #require(data.server(id: "big"))

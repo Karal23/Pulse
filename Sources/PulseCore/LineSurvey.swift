@@ -29,17 +29,17 @@ package struct LineSurvey: Sendable {
         }
     }
 
-    package struct Line: Identifiable, Sendable {
+    package struct Line: Identifiable, Equatable, Sendable {
         package struct ID: Hashable, Sendable {
             package let server: String
             package let probe: Probe
         }
 
         package var id: ID { ID(server: server.id, probe: probe) }
-        package let server: Server
+        package private(set) var server: Server
         package let probe: Probe
         package let active: Bool
-        package let latest: Reading
+        package private(set) var latest: Reading
         package let history: [Reading]
         package let median: Double?
         package let pingCount: Int
@@ -69,6 +69,13 @@ package struct LineSurvey: Sendable {
             guard elevated, let median else { return 0 }
             let threshold = median + max(20, median * 0.25)
             return history.reversed().prefix { ($0.ping ?? 0) >= threshold }.count
+        }
+
+        fileprivate mutating func update(_ server: Server) {
+            self.server = server
+            if active {
+                latest = Reading(ping: server.metrics.value(.ping(probe)), loss: server.metrics.value(.loss(probe)))
+            }
         }
 
         init(server: Server, probe: Probe, active: Bool, history: [Reading]) {
@@ -106,32 +113,36 @@ package struct LineSurvey: Sendable {
         }
     }
 
-    package struct Summary: Sendable {
-        package let current: Coverage
-        package let history: [Coverage]
-
-        package init(_ lines: [Line]) {
-            var now = Coverage()
-            var past = Array(repeating: Coverage(), count: lines.first?.history.count ?? 0)
-            for line in lines {
-                now.add(line.latest)
-                for (i, reading) in line.history.enumerated() { past[i].add(reading) }
-            }
-            current = now
-            history = past
-        }
-    }
-
-    package let lines: [Line]
+    package private(set) var lines: [Line]
     package let dates: [Date]
     package let window: ProbeWindow
-    private let summary: Summary
-    package var current: Coverage { summary.current }
-    package var history: [Coverage] { summary.history }
+    package private(set) var current = Coverage()
+    package let history: [Coverage]
+    package private(set) var elevated: [Line] = []
     package var hasLossHistory: Bool { history.contains { $0.observed > 0 } }
-    package var elevated: [Line] {
-        lines.filter(\.elevated).sorted { ($0.increase ?? 0) > ($1.increase ?? 0) }
+
+    private mutating func summarizeLatest() {
+        current = Coverage()
+        for line in lines { current.add(line.latest) }
+        elevated = lines.filter(\.elevated).sorted { ($0.increase ?? 0) > ($1.increase ?? 0) }
     }
+
+    // A socket report changes live readings, never the stored REST buckets.
+    // A change in active probes or online status can add or remove whole rows.
+    mutating func update(from previous: Cluster, to cluster: Cluster, dashboard: Dashboard, changed: Set<String>) {
+        for (old, new) in zip(previous.members, cluster.members) {
+            if old.isOnline(at: previous.date) != new.isOnline(at: cluster.date)
+                || (changed.contains(new.id) && old.metrics.activeProbes != new.metrics.activeProbes) {
+                self = Self(cluster: cluster, window: window)
+                return
+            }
+        }
+        for i in lines.indices where changed.contains(lines[i].server.id) {
+            if let server = dashboard.server(id: lines[i].server.id) { lines[i].update(server) }
+        }
+        summarizeLatest()
+    }
+
     // Count configured probe slots, not assumed common destinations.
     package func lossImpact(at index: Int?) -> (hosts: Int, probes: Int) {
         var hosts = Set<String>()
@@ -150,7 +161,12 @@ package struct LineSurvey: Sendable {
         self.lines = lines
         self.dates = dates
         self.window = window
-        summary = Summary(lines)
+        var past = Array(repeating: Coverage(), count: lines.first?.history.count ?? 0)
+        for line in lines {
+            for (i, reading) in line.history.enumerated() { past[i].add(reading) }
+        }
+        history = past
+        summarizeLatest()
     }
 
     // Filtering must not shift a selected bucket when the newest host
@@ -164,7 +180,6 @@ package struct LineSurvey: Sendable {
 
     package init(cluster: Cluster, window: ProbeWindow) {
         let spec = (1...168).contains(window.hours) && (1...240).contains(window.points) ? window : ProbeWindow()
-        self.window = spec
         // REST timestamps label the beginning of a sparse time bucket. The
         // panel may cache different hosts at different times. Align by actual
         // timestamps, never by positions in two arrays or by interpolation.
@@ -174,7 +189,7 @@ package struct LineSurvey: Sendable {
         let step = spec.duration
         let count = latest == nil ? 0 : spec.points
         let origin = (latest ?? cluster.date).addingTimeInterval(-Double(count - 1) * step)
-        dates = (0..<count).map { origin.addingTimeInterval(Double($0) * step) }
+        let dates = (0..<count).map { origin.addingTimeInterval(Double($0) * step) }
         func slot(_ time: Date) -> Int? {
             let index = (time.timeIntervalSince(origin) / step).rounded()
             return index >= 0 && index < Double(count) ? Int(index) : nil
@@ -209,7 +224,6 @@ package struct LineSurvey: Sendable {
                 rows.append(line)
             }
         }
-        lines = rows
-        summary = Summary(rows)
+        self.init(lines: rows, dates: dates, window: spec)
     }
 }

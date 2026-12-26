@@ -150,25 +150,35 @@ struct Meter: View {
     var height: CGFloat = 6
     @Environment(\.accessibilityReduceMotion) private var reduced
 
+    // Animate only the filled path. Its gradient keeps the full track's
+    // coordinate space without a geometry reader or a separate alpha mask.
+    private struct Fill: Shape {
+        var fraction: Double
+        var animatableData: Double {
+            get { fraction }
+            set { fraction = newValue }
+        }
+
+        func path(in rect: CGRect) -> Path {
+            let width = rect.width * min(1, max(0, fraction))
+            return Capsule().path(in: CGRect(x: rect.minX, y: rect.minY, width: width, height: rect.height))
+        }
+    }
+
     // The color positions belong to the full 0–100 scale. A 10% bar
     // only reveals the green part of that scale.
     var body: some View {
         let fraction = min(100, max(0, percent)) / 100
         ZStack(alignment: .leading) {
             Capsule().fill(Color.secondary.opacity(0.14))
-            LinearGradient(stops: [
+            Fill(fraction: fraction).fill(LinearGradient(stops: [
                 .init(color: Color(red: 0.02, green: 0.56, blue: 0.31), location: 0),
                 .init(color: .green, location: 0.35),
                 .init(color: Color(red: 0.91, green: 0.73, blue: 0.11), location: 0.65),
                 .init(color: .orange, location: 0.80),
                 .init(color: .red, location: 0.95)
-            ], startPoint: .leading, endPoint: .trailing)
-            .mask {
-                GeometryReader { proxy in
-                    Capsule().frame(width: proxy.size.width * fraction)
-                        .animation(reduced ? nil : .smooth(duration: 0.32), value: fraction)
-                }
-            }
+            ], startPoint: .leading, endPoint: .trailing))
+            .animation(reduced ? nil : .smooth(duration: 0.32), value: fraction)
         }
         .frame(height: height)
         .accessibilityHidden(true)

@@ -91,7 +91,6 @@ private struct ReadingSurface: View {
                     .primary.opacity(rim * 0.75)
                 ], startPoint: .top, endPoint: .bottom), lineWidth: 0.75)
             }
-            .shadow(color: .black.opacity(dark ? 0.10 : 0.035), radius: 2, y: 1)
             .allowsHitTesting(false)
     }
 }

@@ -6,8 +6,26 @@ package enum Period: Int, CaseIterable, Sendable {
     package var label: String { self == .week ? "7 天" : "\(rawValue) 小时" }
 }
 
-package struct Trend: Sendable {
-    package struct Point: Identifiable, Sendable {
+// PanelClient sorts and deduplicates history by date. Keep the earlier
+// sample on an exact tie, including across a gap in a particular metric.
+private extension Array where Element: Identifiable, Element.ID == Date {
+    func nearest(to date: Date) -> Element? {
+        var lower = 0
+        var upper = count
+        while lower < upper {
+            let middle = lower + (upper - lower) / 2
+            if self[middle].id < date { lower = middle + 1 }
+            else { upper = middle }
+        }
+        if lower == 0 { return first }
+        if lower == count { return last }
+        let before = self[lower - 1], after = self[lower]
+        return date.timeIntervalSince(before.id) <= after.id.timeIntervalSince(date) ? before : after
+    }
+}
+
+package struct Trend: Equatable, Sendable {
+    package struct Point: Identifiable, Equatable, Sendable {
         package var id: Date { date }
         package let date: Date
         package let value: Double
@@ -17,23 +35,33 @@ package struct Trend: Sendable {
     package let points: [Point]
     package let mean: Double?
     package let peak: Point?
-    package private(set) var latencyDistribution: (median: Double, p95: Double)?
+    package struct Distribution: Equatable, Sendable {
+        package let median: Double
+        package let p95: Double
+    }
+    package private(set) var latencyDistribution: Distribution?
 
-    package init(samples: [Sample], metric: Metric, liveDate: Date? = nil) {
-        self.init(readings: samples.map { ($0.date, $0.metrics.value(metric)) }, liveDate: liveDate)
+    package init(samples: [Sample], metric: Metric, liveDate: Date? = nil, maximumGap: TimeInterval? = nil) {
+        self.init(readings: samples.map { ($0.date, $0.metrics.value(metric)) }, liveDate: liveDate, maximumGap: maximumGap)
         if case .ping = metric, points.count >= 100 {
             let values = points.map(\.value).sorted()
             let n = values.count
             // Each observed value has equal weight. P95 uses nearest rank.
             let median = (values[(n - 1) / 2] + values[n / 2]) / 2
-            latencyDistribution = (median, values[(95 * n + 99) / 100 - 1])
+            latencyDistribution = Distribution(median: median, p95: values[(95 * n + 99) / 100 - 1])
         }
     }
 
-    package init(readings: [(date: Date, value: Double?)], liveDate: Date? = nil, breaks: Set<Date> = []) {
-        let steps = zip(readings, readings.dropFirst()).map { $1.date.timeIntervalSince($0.date) }.sorted()
-        let interval = steps.isEmpty ? 0 : steps[steps.count / 2]
+    fileprivate static func maximumGap(_ dates: [Date]) -> TimeInterval {
+        let steps = zip(dates, dates.dropFirst()).map { $1.timeIntervalSince($0) }.sorted()
+        return steps.isEmpty ? 180 : max(180, steps[steps.count / 2] * 3)
+    }
+
+    package init(readings: [(date: Date, value: Double?)], liveDate: Date? = nil, breaks: Set<Date> = [],
+                 maximumGap: TimeInterval? = nil) {
+        let gap = maximumGap ?? Self.maximumGap(readings.map(\.date))
         var points: [Point] = []
+        points.reserveCapacity(readings.count)
         var segment = 0
         var previous: Date?
         for sample in readings {
@@ -43,7 +71,7 @@ package struct Trend: Sendable {
             }
             // Never draw through missing samples or a long reporting interruption.
             if let previous, sample.date != liveDate, !breaks.contains(sample.date) {
-                if sample.date.timeIntervalSince(previous) > max(180, interval * 3) { segment += 1 }
+                if sample.date.timeIntervalSince(previous) > gap { segment += 1 }
             } else {
                 segment += 1
             }
@@ -55,14 +83,17 @@ package struct Trend: Sendable {
         peak = points.max { $0.value < $1.value }
     }
 
-    package func closest(to date: Date) -> Point? {
-        points.min { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) }
+    package func closest(to date: Date) -> Point? { points.nearest(to: date) }
+
+    package func point(at date: Date) -> Point? {
+        guard let point = closest(to: date), point.date == date else { return nil }
+        return point
     }
 }
 
 // Keep the zero baseline. Expand small signals without losing the context of
 // bounded storage gauges or introducing fractional byte labels.
-package struct TrendScale: Sendable {
+package struct TrendScale: Equatable, Sendable {
     package let maximum: Double
     package let ticks: [Double]
     package let divisor: Double
@@ -103,6 +134,7 @@ package struct HistoryWindow: Sendable {
     package let domain: ClosedRange<Date>
     package let probes: [Probe]
     package let trends: [Metric: Trend]
+    package let additional: Set<AdditionalReading>
     package let latencyRange: ClosedRange<Double>?
     package let latest: Measurements
     package let latestDate: Date?
@@ -137,10 +169,17 @@ package struct HistoryWindow: Sendable {
         self.probes = probes
         let metrics = Metric.resources + [.upload, .download]
             + probes.flatMap { [Metric.ping($0), .loss($0)] }
+        // All series use the same reporting cadence, even if some values are missing.
+        let gap = Trend.maximumGap(rows.map(\.date))
         let trends = Dictionary(uniqueKeysWithValues: metrics.map {
-            ($0, Trend(samples: rows, metric: $0, liveDate: liveDate))
+            ($0, Trend(samples: rows, metric: $0, liveDate: liveDate, maximumGap: gap))
         })
         self.trends = trends
+        // Disclosure controls can query availability repeatedly while dragging.
+        // Build the optional charts themselves only when they are opened.
+        additional = Set(AdditionalReading.allCases.filter { key in
+            rows.contains { $0.metrics.reading(key) != nil }
+        })
         // Close-valued probes need a shared range around their observations.
         // Round outwards and keep it fixed during inspection.
         let pings = probes.compactMap { trends[.ping($0)] }
@@ -169,7 +208,7 @@ package struct HistoryWindow: Sendable {
     package func sample(at fraction: Double) -> Sample? {
         let span = domain.upperBound.timeIntervalSince(domain.lowerBound)
         let time = domain.lowerBound.addingTimeInterval(min(max(fraction, 0), 1) * span)
-        return samples.min { abs($0.date.timeIntervalSince(time)) < abs($1.date.timeIntervalSince(time)) }
+        return samples.nearest(to: time)
     }
 
     package func lastSample(for probe: Probe, in interval: DateInterval) -> Sample? {

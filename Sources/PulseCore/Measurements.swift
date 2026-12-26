@@ -182,12 +182,15 @@ package struct Measurements: Decodable, Equatable, Sendable {
     package subscript(_ field: Field) -> Double? { numbers[field] }
 
     package var activeProbes: [Probe] {
-        Probe.allCases.filter { probes[$0]?.ping != nil || probes[$0]?.loss != nil }
+        Probe.allCases.filter {
+            guard let value = probes[$0] else { return false }
+            return value.ping != nil || value.loss != nil
+        }
     }
 
     package var needsAttention: Bool {
         Metric.resources.contains { $0.needsAttention(value($0)) }
-            || activeProbes.contains { Metric.loss($0).needsAttention(value(.loss($0))) }
+            || probes.contains { Metric.loss($0.key).needsAttention($0.value.loss) }
     }
 
     package func value(_ metric: Metric) -> Double? {

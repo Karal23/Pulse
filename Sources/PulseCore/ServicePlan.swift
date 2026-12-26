@@ -15,7 +15,7 @@ package enum TrafficMethod: String, Sendable {
     }
 }
 
-package struct ServicePlan: Sendable {
+package struct ServicePlan: Equatable, Sendable {
     package private(set) var expiry: Date?
     package private(set) var price: String?
     package let currency: String?
@@ -107,17 +107,19 @@ package struct PlanSummary: Sendable {
     package let used: Double
 
     package init(_ cluster: Cluster) {
-        let start = ServicePlan.calendar.startOfDay(for: cluster.date)
+        let start = cluster.billingDay
+        let through = ServicePlan.calendar.date(byAdding: .day, value: 7, to: start)!
         let deadlines = cluster.members.compactMap { server in
-            server.plan.daysLeft(at: start).map { (server: server, days: $0) }
+            server.plan.expiry.map { (server: server, date: $0) }
         }
         dated = deadlines.count
-        let upcoming = deadlines.filter { $0.days >= 0 }
-        nearest = upcoming.min { $0.days < $1.days }?.server
+        let upcoming = deadlines.filter { $0.date >= start }
+        nearest = upcoming.min { $0.date < $1.date }?.server
         expired = dated - upcoming.count
-        expiring = upcoming.count { $0.days <= 7 }
-        lowest = cluster.members.filter { $0.allowance != nil }
-            .min { ($0.allowance?.remaining ?? .infinity) < ($1.allowance?.remaining ?? .infinity) }
+        expiring = upcoming.count { $0.date <= through }
+        lowest = cluster.members.compactMap { server in
+            server.allowance.map { (server: server, remaining: $0.remaining) }
+        }.min { $0.remaining < $1.remaining }?.server
         let values = cluster.members.compactMap(\.allowance)
         limited = cluster.members.count { $0.plan.limit != nil }
         measured = values.count

@@ -41,6 +41,11 @@ private func panel(_ rows: String, config: String = "{}") throws -> Dashboard {
     {"id":"leap","expire_date":"2028-02-29"}
     """)
     let now = try Date.ISO8601FormatStyle().parse("2026-12-30T16:00:00Z")
+    var snapshot = DashboardSnapshot(data, at: now.addingTimeInterval(-1), group: nil)
+    #expect(snapshot.cluster.billingDay < now)
+    snapshot.apply([], at: now)
+    #expect(snapshot.cluster.billingDay == now)
+    #expect(PlanSummary(snapshot.cluster).nearest?.id == "today")
     let plans = PlanSummary(Cluster(data, at: now))
     #expect(data.servers.map { $0.plan.daysLeft(at: now) }.prefix(5) == [-1,0,7,8,nil])
     #expect(data.servers[1].plan.daysLeft(at: now.addingTimeInterval(-1)) == 1)

@@ -121,6 +121,7 @@ private struct MachineSnapshot: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.verticalSizeClass) private var heightClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .subheadline) private var statusIconWidth: CGFloat = 18
 
     private enum Block { case lines, plan }
 
@@ -132,7 +133,6 @@ private struct MachineSnapshot: View {
     }
     @State private var selection: Selection?
     @State private var expanded = Set<Metric>()
-    @State private var opening: Metric?
     @State private var activeProbe: Probe?
     @State private var showingPlan = false
     @State private var probeOrder: [Probe] = []
@@ -189,7 +189,8 @@ private struct MachineSnapshot: View {
                     MachinePlan(server: server, date: monitor.lastContact ?? .now, expanded: $showingPlan)
                         .id(Block.plan)
                     additional
-                    MachineInformation(server: server, metrics: active, inspecting: cursor != nil)
+                    MachineInformation(server: server, sample: cursor?.metrics)
+                        .equatable()
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 4)
@@ -298,10 +299,15 @@ private struct MachineSnapshot: View {
                 }
             } else {
                 let note = attention
+                let symbol = !online ? "minus.circle.fill" : note == nil ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
                 HStack(spacing: 6) {
-                    Image(systemName: !online ? "minus.circle.fill" : note == nil ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                    // Replace the symbol in place. The label and report age
+                    // must change together without sliding across each other.
+                    Image(systemName: symbol)
+                        .frame(width: statusIconWidth)
                         .foregroundStyle(!online ? Color.alertRed : note == nil ? Color.ocean : Color.amber)
-                        .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+                        .contentTransition(.identity)
+                        .symbolEffect(.pulse.wholeSymbol, options: .speed(1.8), value: reduceMotion ? nil : symbol)
                         .background {
                             if online && note == nil && monitor.problem == nil {
                                 SignalRing(color: .ocean).frame(width: 22, height: 22)
@@ -330,7 +336,6 @@ private struct MachineSnapshot: View {
                     }
                 }
                 .frame(minHeight: 44)
-                .animation(reduceMotion ? nil : .smooth(duration: 0.23), value: note)
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("reportStatus")
             }
@@ -411,19 +416,8 @@ private struct MachineSnapshot: View {
     }
 
     private func toggle(_ item: Metric) {
-        if expanded.contains(item) {
-            withAnimation(transition) { _ = expanded.remove(item) }
-            return
-        }
-        // Let the disclosure and the lightweight trace respond first. A
-        // cold Swift Charts layout shouldn't block the opening animation.
         withAnimation(transition) {
-            opening = item
-            expanded.insert(item)
-        } completion: {
-            if opening == item {
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) { opening = nil }
-            }
+            if !expanded.insert(item).inserted { expanded.remove(item) }
         }
     }
 
@@ -451,17 +445,7 @@ private struct MachineSnapshot: View {
                 if probeOrder.isEmpty { axis.padding(.trailing, compactInset) }
             }
             ForEach(Metric.resources, id: \.self) { item in
-                if isOpen(item) {
-                    VStack(spacing: 0) {
-                        Divider().padding(.top, 6)
-                        if let text = freeSpace(item) {
-                            Text(text).font(.footnote).foregroundStyle(.secondary)
-                                .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
-                        }
-                        chart(item, heading: item.title(in: dashboard))
-                    }
-                    .id(item)
-                }
+                chart(item)
             }
         }
         .padding(.top, 12)
@@ -481,7 +465,7 @@ private struct MachineSnapshot: View {
         default: capacity(.disk_used, .disk_total)
         }
         let note = [detail, freeSpace(item)].compactMap { $0 }.joined(separator: "，")
-        return metricButton(item, note: note) {
+        return metricButton(item, note: note) { value in
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 4) {
                     TraceKey(index: index)
@@ -489,7 +473,7 @@ private struct MachineSnapshot: View {
                     Spacer(minLength: 1)
                     disclosure(item)
                 }
-                number(item, font: .title3)
+                number(item, value: value, font: .title3)
                 if let value = active.value(item) {
                     Meter(percent: value, height: 5)
                         .transaction { if cursor != nil { $0.disablesAnimations = true } }
@@ -522,8 +506,8 @@ private struct MachineSnapshot: View {
                 .frame(height: wide ? 42 : 46)
                 .padding(.bottom, 5)
             }
-            chart(.download, heading: "下载").id(Metric.download)
-            chart(.upload, heading: "上传").id(Metric.upload)
+            chart(.download)
+            chart(.upload)
             if server.plan.limit != nil || server.plan.expiry != nil {
                 Divider()
                 Button(action: jump) {
@@ -551,11 +535,11 @@ private struct MachineSnapshot: View {
 
     private func direction(_ item: Metric) -> some View {
         let down = item == .download
-        return metricButton(item) {
+        return metricButton(item) { value in
             HStack(spacing: 5) {
                 Image(systemName: down ? "arrow.down.circle.fill" : "arrow.up.circle.fill")
                     .foregroundStyle(item.tint)
-                LiveNumber(reading(item))
+                LiveNumber(value)
                     .font(.system(.headline, design: .rounded, weight: .semibold))
                     .lineLimit(stacked ? nil : 1).minimumScaleFactor(0.78)
                 Spacer(minLength: 0)
@@ -613,7 +597,7 @@ private struct MachineSnapshot: View {
             if let probe = activeProbe {
                 routeStats(probe)
                     .id(probe)
-                    .transition(.opacity)
+                    .transition(DetailReveal())
             }
         }
         .padding(.top, 5)
@@ -629,7 +613,9 @@ private struct MachineSnapshot: View {
         let elevated = cursor == nil && rises[probe] != nil
         let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5))
                              : AnyLayout(HStackLayout(spacing: 4))
-        let note = [elevated ? "延迟升高" : nil, "延迟 " + reading(ping), "丢包率 " + reading(loss)]
+        let delayText = reading(ping)
+        let lossText = reading(loss)
+        let note = [elevated ? "延迟升高" : nil, "延迟 " + delayText, "丢包率 " + lossText]
             .compactMap { $0 }.joined(separator: "，")
         let label = layout {
             HStack(spacing: 7) {
@@ -643,13 +629,13 @@ private struct MachineSnapshot: View {
             HStack(spacing: 3) {
                 if stacked { Text("延迟").foregroundStyle(.secondary) }
                 if elevated { Image(systemName: "arrow.up.right").font(.caption.bold()) }
-                Text(reading(ping))
+                Text(delayText)
             }
             .foregroundStyle(fullLoss(ping) ? Color.alertRed : elevated ? Color.amber : Color.primary)
             .frame(width: stacked ? nil : 92, alignment: .trailing)
             HStack(spacing: 3) {
                 if stacked { Text("丢包率") }
-                Text(reading(loss))
+                Text(lossText)
             }
             .foregroundStyle(fullLoss(loss) ? Color.alertRed : loss.needsAttention(active.value(loss)) ? Color.amber : Color.secondary)
             .frame(width: stacked ? nil : 66, alignment: .trailing)
@@ -755,7 +741,7 @@ private struct MachineSnapshot: View {
                     layout {
                         ForEach(row, id: \.self) { item in
                             let metric = Metric.extra(item)
-                            metricButton(metric) {
+                            metricButton(metric) { value in
                                 VStack(alignment: .leading, spacing: 4) {
                                     HStack(spacing: 4) {
                                         Text(item.title).font(.footnote).foregroundStyle(.secondary)
@@ -763,7 +749,7 @@ private struct MachineSnapshot: View {
                                         disclosure(metric)
                                     }
                                     HStack(spacing: 8) {
-                                        number(metric, font: .headline)
+                                        number(metric, value: value, font: .headline)
                                         if item == .swap, let detail = capacity(.swap_used, .swap_total) {
                                             Text(detail).font(.footnote).foregroundStyle(.secondary)
                                         }
@@ -774,9 +760,7 @@ private struct MachineSnapshot: View {
                         }
                     }
                     ForEach(row, id: \.self) { item in
-                        if isOpen(.extra(item)) {
-                            chart(.extra(item), heading: item.title).id(Metric.extra(item))
-                        }
+                        chart(.extra(item))
                     }
                 }
             }
@@ -789,7 +773,7 @@ private struct MachineSnapshot: View {
 
     private func hasTrend(_ item: Metric) -> Bool {
         guard ready else { return false }
-        if case .extra = item { return window.samples.contains { $0.metrics.value(item) != nil } }
+        if case .extra(let reading) = item { return window.additional.contains(reading) }
         return window.trends[item]?.points.isEmpty == false
     }
 
@@ -811,9 +795,9 @@ private struct MachineSnapshot: View {
         return Format.metric(item, value)
     }
 
-    private func number(_ item: Metric, font: Font.TextStyle = .body) -> some View {
+    private func number(_ item: Metric, value: String, font: Font.TextStyle) -> some View {
         let high = item.needsAttention(active.value(item))
-        return LiveNumber(reading(item))
+        return LiveNumber(value)
             .font(.system(font, design: .rounded, weight: .semibold))
             .foregroundStyle(fullLoss(item) ? Color.alertRed : high ? Color.amber : Color.primary)
             .monospacedDigit().lineLimit(1).minimumScaleFactor(0.74)
@@ -831,11 +815,11 @@ private struct MachineSnapshot: View {
     }
 
     private func metricButton<Content: View>(_ item: Metric, note: String? = nil,
-                                             @ViewBuilder content: () -> Content) -> some View {
-        let label = content()
+                                             @ViewBuilder content: (String) -> Content) -> some View {
+        let number = reading(item)
+        let label = content(number)
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .contentShape(.rect)
-        let number = reading(item)
         let peak = window.trends[item]?.peak.flatMap { point -> String? in
             let value = Format.metric(item, point.value)
             return value == number ? nil : "峰值 " + value
@@ -891,29 +875,44 @@ private struct MachineSnapshot: View {
         }
     }
 
-    @ViewBuilder private func chart(_ item: Metric, heading: String? = nil) -> some View {
+    @ViewBuilder private func chart(_ item: Metric) -> some View {
         if isOpen(item) {
             let trend = window.trends[item] ?? Trend(samples: window.samples, metric: item)
             VStack(alignment: .leading, spacing: 0) {
-                if let heading {
-                    HStack {
-                        Text(heading).font(.subheadline.weight(.semibold))
-                        Spacer()
-                        number(item, font: .subheadline)
+                if Metric.resources.contains(item) {
+                    Divider().padding(.top, 6)
+                    if let text = freeSpace(item) {
+                        Text(text).font(.footnote).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
                     }
-                    .foregroundStyle(item.tint)
-                    .padding(.top, 8)
                 }
+                HStack {
+                    Text(item.title(in: dashboard)).font(.subheadline.weight(.semibold))
+                    Spacer()
+                    number(item, value: reading(item), font: .subheadline)
+                }
+                .foregroundStyle(item.tint)
+                .padding(.top, 8)
                 HistoryCard(dashboard: dashboard, period: period, metric: item, trend: trend,
-                            window: window, cursor: cursor?.date, opening: opening == item, scaleWidth: scaleWidth, inspect: inspect) { date in
+                            window: window, cursor: cursor?.date, scaleWidth: scaleWidth, inspect: inspect) { date in
                     if let sample = window.samples.first(where: { $0.date == date }) {
                         select(sample)
                     }
                 }
             }
-            .compositingGroup()
-            .transition(.opacity)
+            .id(item)
+            .transition(DetailReveal())
         }
+    }
+}
+
+// Clip to the space the stack is revealing so labels never cross into the next row.
+private struct DetailReveal: Transition {
+    func body(content: Content, phase: TransitionPhase) -> some View {
+        let visible: CGFloat = phase.isIdentity ? 1 : 0
+        content
+            .clipShape(Rectangle().scale(x: 1, y: visible, anchor: .top))
+            .opacity(visible)
     }
 }
 

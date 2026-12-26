@@ -63,8 +63,8 @@ struct Overview: View {
 
     var body: some View {
         Group {
-            if let dashboard = monitor.dashboard, !dashboard.servers.isEmpty || panel.account != nil {
-                workspace(dashboard)
+            if let snapshot = monitor.snapshot, !snapshot.dashboard.servers.isEmpty || panel.account != nil {
+                workspace(snapshot)
             } else {
                 unavailable
             }
@@ -88,9 +88,10 @@ struct Overview: View {
         }
     }
 
-    private func workspace(_ data: Dashboard) -> some View {
-        let cluster = Cluster(data, at: monitor.lastContact ?? .now, group: monitor.group)
-        let survey = LineSurvey(cluster: cluster, window: data.window)
+    private func workspace(_ snapshot: DashboardSnapshot) -> some View {
+        let data = snapshot.dashboard
+        let cluster = snapshot.cluster
+        let survey = snapshot.survey
         return TabView(selection: $tab) {
             Tab("总览", systemImage: "rectangle.grid.1x2.fill", value: WorkspaceTab.home) {
                 if data.servers.isEmpty {

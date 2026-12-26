@@ -5,12 +5,9 @@ extension Server {
     package var groupKey: String { group == "Default" ? "" : group ?? "" }
 }
 
-extension Dashboard {
-    package var groups: [String] { Set(servers.map(\.groupKey)).sorted() }
-}
-
 package struct Cluster: Sendable {
     package let date: Date
+    package let billingDay: Date
     package let group: String?
     package let outsideIssues: Int
     package let members: [Server]
@@ -20,6 +17,7 @@ package struct Cluster: Sendable {
 
     package init(_ dashboard: Dashboard, at date: Date, group: String? = nil, ids: Set<String>? = nil) {
         self.date = date
+        billingDay = ServicePlan.calendar.startOfDay(for: date)
         self.group = group
         outsideIssues = group.map { key in
             dashboard.servers.filter {

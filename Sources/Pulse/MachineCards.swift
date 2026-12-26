@@ -163,11 +163,25 @@ struct MachinePlan: View {
         .transition(.opacity)
     }
 }
-struct MachineInformation: View {
+struct MachineInformation: View, Equatable {
     let server: Server
-    let metrics: Measurements
-    let inspecting: Bool
-    private var snapshot: Measurements { inspecting ? metrics : server.metrics }
+    private let kernel: String?
+    private let region: String?
+    private let graphics: [String]?
+    private let received: Double?
+    private let sent: Double?
+
+    // Keep the hardware and agent cards stable while scrubbing CPU or latency.
+    // Only these fields from a historical report affect the information cards.
+    init(server: Server, sample: Measurements?) {
+        self.server = server
+        let snapshot = sample ?? server.metrics
+        kernel = snapshot.kernel ?? server.kernel
+        region = sample?.region
+        graphics = snapshot.graphics
+        received = snapshot[.net_rx]
+        sent = snapshot[.net_tx]
+    }
 
     var body: some View {
         system
@@ -187,8 +201,8 @@ struct MachineInformation: View {
             if server.os != nil || server.cpuModel != nil || server.kernel != nil || server.arch != nil {
                 Divider()
                 if let os = server.os { Text(os).font(.body.weight(.medium)) }
-                Pair("架构", server.arch, "内核", snapshot.kernel ?? server.kernel)
-                if inspecting, let region = metrics.region, region != server.region {
+                Pair("架构", server.arch, "内核", kernel)
+                if let region, region != server.region {
                     LabeledContent("采样地区", value: Locale(identifier: "zh-Hans-CN").localizedString(forRegionCode: region) ?? region)
                         .font(.subheadline)
                 }
@@ -200,7 +214,7 @@ struct MachineInformation: View {
                      "开机时间", boot.formatted(date: .numeric, time: .shortened))
             }
             if server.metrics[.swap_total] == 0 { LabeledContent("交换空间", value: "未启用").font(.subheadline) }
-            if let devices = snapshot.graphics, !devices.isEmpty {
+            if let devices = graphics, !devices.isEmpty {
                 Divider()
                 Text("GPU").foregroundStyle(.secondary).font(.footnote)
                 ForEach(devices.indices, id: \.self) { index in
@@ -213,8 +227,8 @@ struct MachineInformation: View {
     }
 
     @ViewBuilder private var network: some View {
-        let rx = snapshot[.net_rx].map(Format.bytes)
-        let tx = snapshot[.net_tx].map(Format.bytes)
+        let rx = received.map(Format.bytes)
+        let tx = sent.map(Format.bytes)
         if server.networkInterface != nil || server.ipv4 != nil || server.ipv6 != nil || rx != nil || tx != nil {
             VStack(alignment: .leading, spacing: 13) {
                 HStack {

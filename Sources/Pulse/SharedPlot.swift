@@ -23,7 +23,7 @@ struct TraceKey: View {
 // Plot every series against the same clock. Loss occupies one narrow strip
 // per probe below the traces, so a percentage never uses the latency axis.
 struct SharedPlot: View {
-    struct Series {
+    struct Series: Equatable {
         let index: Int
         let values: Trend?
         var loss: Trend?
@@ -40,17 +40,68 @@ struct SharedPlot: View {
     @Environment(\.accessibilityDifferentiateWithoutColor) private var shapes
 
     var body: some View {
+        let scale = SharedScale(domain: domain, minimum: minimum, maximum: maximum,
+                                lossRows: showsLoss ? series.count : 0)
+        // Keep the paths and loss strips independent of the moving cursor.
+        SharedTraces(series: series, scale: scale, focused: focused, shapes: shapes)
+            .equatable()
+            .overlay {
+                Canvas { context, size in
+                    if let cursor {
+                        let x = scale.x(cursor, in: size)
+                        var rule = Path()
+                        rule.move(to: CGPoint(x: x, y: 0))
+                        rule.addLine(to: CGPoint(x: x, y: size.height))
+                        context.stroke(rule, with: .color(.primary.opacity(0.65)), lineWidth: 0.7)
+                    }
+                    if let time = cursor ?? latest {
+                        for trace in series {
+                            guard let point = trace.values?.point(at: time) else { continue }
+                            let dim = focused != nil && focused != trace.index
+                            let color = TraceKey.color(trace.index).opacity(dim ? 0.24 : 1)
+                            let marker = Text(Image(systemName: TraceKey.symbol(trace.index)))
+                                .font(.system(size: cursor == nil ? 7 : 10)).foregroundStyle(color)
+                            context.draw(marker, at: scale.position(point, in: size))
+                        }
+                    }
+                }
+                .allowsHitTesting(false)
+            }
+            .accessibilityHidden(true)
+    }
+}
+
+private struct SharedScale: Equatable {
+    let domain: ClosedRange<Date>
+    let minimum: Double
+    let maximum: Double
+    let lossRows: Int
+
+    func height(_ size: CGSize) -> CGFloat {
+        max(5, size.height - (lossRows > 0 ? CGFloat(lossRows) * 10 + 6 : 0))
+    }
+
+    func x(_ date: Date, in size: CGSize) -> CGFloat {
+        let span = max(0.01, domain.upperBound.timeIntervalSince(domain.lowerBound))
+        return 4 + max(1, size.width - 8) * date.timeIntervalSince(domain.lowerBound) / span
+    }
+
+    func position(_ point: Trend.Point, in size: CGSize) -> CGPoint {
+        let fraction = (maximum - point.value) / (maximum - minimum)
+        return CGPoint(x: x(point.date, in: size), y: 4 + (height(size) - 8) * min(1, max(0, fraction)))
+    }
+}
+
+private struct SharedTraces: View, Equatable {
+    let series: [SharedPlot.Series]
+    let scale: SharedScale
+    let focused: Int?
+    let shapes: Bool
+
+    var body: some View {
         Canvas { context, size in
-            let span = max(0.01, domain.upperBound.timeIntervalSince(domain.lowerBound))
-            let height = max(5, size.height - (showsLoss ? CGFloat(series.count) * 10 + 6 : 0))
+            let height = scale.height(size)
             let width = max(1, size.width - 8)
-            func x(_ date: Date) -> CGFloat {
-                4 + width * date.timeIntervalSince(domain.lowerBound) / span
-            }
-            func coordinate(_ point: Trend.Point) -> CGPoint {
-                let fraction = (maximum - point.value) / (maximum - minimum)
-                return CGPoint(x: x(point.date), y: 4 + (height - 8) * min(1, max(0, fraction)))
-            }
             func rule(_ a: CGPoint, _ b: CGPoint, color: Color, dashed: Bool) {
                 var path = Path()
                 path.move(to: a)
@@ -67,17 +118,13 @@ struct SharedPlot: View {
                 rule(CGPoint(x: 4, y: pos), CGPoint(x: width + 4, y: pos),
                      color: .secondary.opacity(0.21), dashed: false)
             }
-            if let cursor {
-                rule(CGPoint(x: x(cursor), y: 0), CGPoint(x: x(cursor), y: size.height),
-                     color: .primary.opacity(0.65), dashed: false)
-            }
             for (offset, trace) in series.enumerated() {
                 let dim = focused != nil && focused != trace.index
                 let color = TraceKey.color(trace.index).opacity(dim ? 0.24 : 1)
                 if let points = trace.values?.points {
                     var path = Path()
                     for (i, point) in points.enumerated() {
-                        let pos = coordinate(point)
+                        let pos = scale.position(point, in: size)
                         if i == 0 || points[i - 1].segment != point.segment {
                             path.move(to: pos)
                             if i + 1 == points.count || points[i + 1].segment != point.segment {
@@ -92,22 +139,17 @@ struct SharedPlot: View {
                     let stroke = StrokeStyle(lineWidth: focused == trace.index ? 2.6 : 1.7,
                                              lineCap: .round, lineJoin: .round, dash: dash)
                     context.stroke(path, with: .color(color), style: stroke)
-                    if let time = cursor ?? latest, let point = points.last(where: { $0.date == time }) {
-                        let image = Image(systemName: TraceKey.symbol(trace.index))
-                        let label = Text(image).font(.system(size: cursor == nil ? 7 : 10)).foregroundStyle(color)
-                        context.draw(label, at: coordinate(point))
-                    }
                 }
-                if showsLoss {
+                if scale.lossRows > 0 {
                     let y = height + 6 + CGFloat(offset) * 10
                     let key = Image(systemName: TraceKey.symbol(trace.index))
                     let label = Text(key).font(.system(size: 6)).foregroundStyle(color)
                     context.draw(label, at: CGPoint(x: -2, y: y + 2))
-                    Self.lossStrip(trace.loss, in: &context, y: y, color: color, x: x, dim: dim)
+                    Self.lossStrip(trace.loss, in: &context, y: y, color: color,
+                                   x: { scale.x($0, in: size) }, dim: dim)
                 }
             }
         }
-        .accessibilityHidden(true)
     }
 
     private static func lossStrip(_ trend: Trend?, in context: inout GraphicsContext, y: CGFloat,

@@ -7,11 +7,10 @@ import PulseCore
 final class Monitor {
     let client: PanelClient
     private var saved: SavedPanel?
-    private(set) var dashboard: Dashboard?
+    private(set) var snapshot: DashboardSnapshot?
+    private var subscription: Feed?
     private(set) var traffic = Traffic()
-    private(set) var group: String?
     private(set) var sessionID = UUID()
-    private(set) var updatedAt: Date?
     private(set) var problem: PanelError?
     private(set) var refreshing = false
     private var lastStreamEvent: Date?
@@ -22,6 +21,9 @@ final class Monitor {
     var sessionExpired = false
 
     var panel: Panel? { saved?.panel }
+    var dashboard: Dashboard? { snapshot?.dashboard }
+    var group: String? { snapshot?.cluster.group }
+    var lastContact: Date? { snapshot?.cluster.date }
     var admin: AdminClient? { panel.flatMap { AdminClient(client: client, panel: $0) } }
     var pins: Set<String> { saved?.pins ?? [] }
 
@@ -43,10 +45,19 @@ final class Monitor {
         let profile = SavedPanel(panel: candidate, pins: panel?.url == candidate.url ? pins : [])
         try PanelKeychain.save(profile)
         replaceSession(profile)
-        dashboard = data
+        publish(data, for: candidate)
+    }
+
+    private func publish(_ data: Dashboard, for panel: Panel) {
         let now = Date.now
-        updatedAt = now
-        traffic.record(data, at: now)
+        let selection = group.flatMap { data.groups.contains($0) ? $0 : nil }
+        if selection != group { traffic = Traffic() }
+        snapshot = DashboardSnapshot(data, at: now, group: selection)
+        // Socket updates never change the inventory. Only a new list can
+        // require a different subscription or a different set of groups.
+        subscription = (1...500).contains(data.servers.count)
+            ? Feed(panel: panel, ids: data.servers.map(\.id).sorted()) : nil
+        traffic.record(data, at: now, group: selection)
         lastAttempt = now
     }
 
@@ -76,9 +87,8 @@ final class Monitor {
         history = profile.map { HistoryStore(client: client, panel: $0.panel) }
         saved = profile
         sessionID = UUID()
-        group = nil
-        dashboard = nil
-        updatedAt = nil
+        snapshot = nil
+        subscription = nil
         traffic = Traffic()
         problem = nil
         lastStreamEvent = nil
@@ -102,12 +112,10 @@ final class Monitor {
     }
 
     func selectGroup(_ key: String?) {
-        guard group != key else { return }
-        group = key
+        guard group != key, let dashboard, let lastContact else { return }
+        snapshot = DashboardSnapshot(dashboard, at: lastContact, group: key)
         traffic = Traffic()
-        if let dashboard, let lastContact {
-            traffic.record(dashboard, at: lastContact, group: group)
-        }
+        traffic.record(dashboard, at: lastContact, group: key)
     }
 
     func refresh() async {
@@ -134,13 +142,8 @@ final class Monitor {
                     history?.remove(server: old.id)
                 }
             }
-            dashboard = data
-            let now = Date.now
-            updatedAt = now
-            lastAttempt = now
+            publish(data, for: panel)
             failures = 0
-            if let group, !data.groups.contains(group) { selectGroup(nil) }
-            traffic.record(data, at: now, group: group)
             problem = nil
         } catch {
             guard current == sessionID, self.panel == panel, !Task.isCancelled, !(error is CancellationError) else { return }
@@ -153,9 +156,9 @@ final class Monitor {
             problem = error as? PanelError ?? .network
             if problem?.deniesAccess == true {
                 history?.removeAll()
-                dashboard = nil
+                snapshot = nil
+                subscription = nil
                 lastStreamEvent = nil
-                group = nil
                 traffic = Traffic()
             }
         }
@@ -195,10 +198,7 @@ final class Monitor {
         var ids: [String]
     }
 
-    var feed: Feed? {
-        guard let panel, let dashboard, problem == nil, (1...500).contains(dashboard.servers.count) else { return nil }
-        return Feed(panel: panel, ids: dashboard.servers.map(\.id).sorted())
-    }
+    var feed: Feed? { problem == nil ? subscription : nil }
 
     #if !targetEnvironment(simulator) || !DEBUG
     func listen(_ feed: Feed) async {
@@ -219,13 +219,11 @@ final class Monitor {
 
     private func apply(_ reports: [Report], from panel: Panel) {
         guard self.panel == panel, !Task.isCancelled else { return }
-        dashboard?.apply(reports)
         let now = Date.now
+        snapshot?.apply(reports, at: now)
         lastStreamEvent = now
         if let dashboard { traffic.record(dashboard, at: now, group: group) }
     }
     #endif
-
-    var lastContact: Date? { [updatedAt, lastStreamEvent].compactMap { $0 }.max() }
 }
 #endif
