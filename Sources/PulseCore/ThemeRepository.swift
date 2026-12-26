@@ -21,9 +21,28 @@ package struct ThemeRepository: Sendable {
         }
     }
 
+    package struct Choice: Encodable, Sendable, Equatable {
+        package let path: String
+        package let title: String
+
+        // Show short names without downloading every package. Keep the exact
+        // filenames when removing extensions would make two choices identical.
+        static func list(_ paths: [String]) -> [Self] {
+            let files = paths.map { String($0.split(separator: "/").last ?? "") }
+            let titles = files.map { file in
+                let suffix = ".pulsetheme"
+                guard file.lowercased().hasSuffix(suffix) else { return file }
+                let stem = file.dropLast(suffix.count).trimmingCharacters(in: .whitespaces)
+                return stem.isEmpty ? file : stem
+            }
+            let labels = Set(titles).count == titles.count ? titles : files
+            return zip(paths, labels).map { Self(path: $0, title: $1) }
+        }
+    }
+
     package enum Result: Sendable, Equatable {
         case theme(PulseTheme)
-        case choices([String])
+        case choices([Choice])
     }
 
     private let repository: String
@@ -136,7 +155,7 @@ package struct ThemeRepository: Sendable {
                 options = try await names(contents(sub.name), in: sub.name)
             }
             guard let first = options.first else { throw Issue.noThemes }
-            if options.count > 1 { return .choices(options) }
+            if options.count > 1 { return .choices(Choice.list(options)) }
             selected = first
         }
         let data = try await read(selected, directory: false)

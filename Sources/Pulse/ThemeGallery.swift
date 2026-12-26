@@ -6,7 +6,7 @@ struct RepositoryField: View {
     let apply: (PulseTheme) throws -> Void
     @Binding var busy: Bool
     @State private var address = ""
-    @State private var files = [String]()
+    @State private var files = [ThemeRepository.Choice]()
     @State private var error: String?
     @State private var task: Task<Void, Never>?
     @FocusState private var focused: Bool
@@ -44,8 +44,8 @@ struct RepositoryField: View {
         }
         .confirmationDialog("选择主题", isPresented: Binding(get: { !files.isEmpty }, set: { if !$0 { files = [] } }),
                             titleVisibility: .visible) {
-            ForEach(files, id: \.self) { name in
-                Button(name) { load(name) }
+            ForEach(files, id: \.path) { choice in
+                Button(choice.title) { load(choice.path) }
             }
         }
         .onDisappear { task?.cancel() }
@@ -62,7 +62,7 @@ struct RepositoryField: View {
                 let result = try await ThemeRepository.download(address, choice: choice)
                 try Task.checkCancellation()
                 switch result {
-                case .choices(let names): files = names
+                case .choices(let choices): files = choices
                 case .theme(let selected):
                     try apply(selected)
                     address = ""

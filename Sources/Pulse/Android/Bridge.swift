@@ -62,7 +62,7 @@ typealias Object = [String: Any]
                         defer { if themeRequest?.id == id { themeRequest = nil } }
                         switch try await task.value {
                         case .theme(let theme): return try theme.document()
-                        case .choices(let names): return try JSONSerialization.data(withJSONObject: ["choices": names])
+                        case .choices(let choices): return try JSONEncoder().encode(["choices": choices])
                         }
                     }
                     let theme = try PulseTheme.read(Data((request["document"] ?? "").utf8))

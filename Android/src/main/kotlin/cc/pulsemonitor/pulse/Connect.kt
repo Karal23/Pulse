@@ -51,10 +51,15 @@ internal fun Dropdown(
         options.forEachIndexed { index, title ->
             if (index > 0) Rule(16)
             DropdownMenuItem(
-                text = { Label(title) },
-                leadingIcon = {
-                    if (selected == index) Symbol("check", 18) else Spacer(Modifier.size(18.dp))
-                },
+                text = { Label(title, maxLines = 2) },
+                leadingIcon =
+                    if (selected < 0) null
+                    else {
+                        {
+                            if (selected == index) Symbol("check", 18)
+                            else Spacer(Modifier.size(18.dp))
+                        }
+                    },
                 onClick = {
                     dismiss()
                     select(index)

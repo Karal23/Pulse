@@ -73,14 +73,27 @@ private final class GitHubFixture: URLProtocol {
     @Test func multipleThemes() async throws {
         let repo = try ThemeRepository("Lab/pulse")
         let result = try await repo.load(using: GitHubFixture.self)
-        #expect(result == .choices(["Themes/A.pulsetheme", "Themes/小岛.pulsetheme"]))
-        let theme = try await repo.load(choice: "Themes/小岛.pulsetheme", using: GitHubFixture.self)
+        guard case .choices(let choices) = result else {
+            Issue.record("Expected a picker for two files")
+            return
+        }
+        #expect(choices.map(\.path) == ["Themes/A.pulsetheme", "Themes/小岛.pulsetheme"])
+        #expect(choices.map(\.title) == ["A", "小岛"])
+        let island = try #require(choices.last)
+        let theme = try await repo.load(choice: island.path, using: GitHubFixture.self)
         #expect(theme == .theme(.lagoon))
         for file in ["another/sub.pulsetheme", "../test.pulsetheme", "Themes/.git", "a.txt"] {
             await #expect(throws: ThemeRepository.Issue.address) {
                 try await repo.load(choice: file, using: GitHubFixture.self)
             }
         }
+    }
+
+    @Test func pickerKeepsAmbiguousFilenamesDistinct() {
+        let files = ["Themes/Blue.pulsetheme", "Themes/Blue.PULSETHEME"]
+        #expect(ThemeRepository.Choice.list(files).map(\.title) == ["Blue.pulsetheme", "Blue.PULSETHEME"])
+        let nested = ["deep/path/A.B.PULSETHEME", "deep/path/.pulsetheme", "deep/path/theme.json"]
+        #expect(ThemeRepository.Choice.list(nested).map(\.title) == ["A.B", ".pulsetheme", "theme.json"])
     }
 
     @Test func onlyPublicGitHubSources() {

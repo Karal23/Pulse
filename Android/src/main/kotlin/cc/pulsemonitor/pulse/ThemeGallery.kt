@@ -29,7 +29,7 @@ internal fun RepositoryField(
     val focus = LocalFocusManager.current
     var address by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
-    var options by remember { mutableStateOf(emptyList<String>()) }
+    var options by remember { mutableStateOf(emptyList<RowData>()) }
     var request by remember { mutableStateOf<Job?>(null) }
 
     fun load(choice: String? = null) {
@@ -46,7 +46,7 @@ internal fun RepositoryField(
                 ensureActive()
                 when {
                     result.has("error") -> error = result.str("error")
-                    result.has("choices") -> options = result.labels("choices")
+                    result.has("choices") -> options = result.rows("choices")
                     else -> {
                         val theme = ThemeLayout(result)
                         apply(theme)
@@ -95,7 +95,10 @@ internal fun RepositoryField(
                     cursorBrush = SolidColor(tint),
                     textStyle = TextStyle(fontSize = 16.sp, color = p.text),
                     decorationBox = { field ->
-                        Box {
+                        Box(
+                            Modifier.heightIn(min = with(LocalDensity.current) { 24.sp.toDp() }),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
                             if (address.isEmpty()) Label("GitHub 仓库地址", 16, p.muted)
                             field()
                         }
@@ -128,7 +131,13 @@ internal fun RepositoryField(
                 }
             }
             val choices = options
-            Dropdown(choices.isNotEmpty(), { options = emptyList() }, choices) { load(choices[it]) }
+            Dropdown(
+                choices.isNotEmpty(),
+                { options = emptyList() },
+                choices.map { it.str("title") },
+            ) {
+                load(choices[it].str("path"))
+            }
         }
         if (error.isNotBlank())
             Label(error, 13, p.danger, modifier = Modifier.padding(horizontal = 8.dp), maxLines = 4)

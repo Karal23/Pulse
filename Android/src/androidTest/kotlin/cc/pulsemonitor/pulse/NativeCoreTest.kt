@@ -84,12 +84,14 @@ class NativeCoreTest {
         assertEquals(listOf("cpu", "memory", "quota"), imported.style.metrics)
         assertEquals(imported, ThemeLayout.read(imported.document()))
         val entries = request("themeRepository", "address" to "github.test/lab/collection")
-        assertEquals(2, entries.labels("choices").size)
+        val choices = entries.rows("choices")
+        assertEquals(listOf("岛屿", "折光"), choices.map { it.str("title") })
+        assertEquals("Themes/岛屿.pulsetheme", choices.first().str("path"))
         val pick =
             request(
                 "themeRepository",
                 "address" to "github.test/lab/collection",
-                "choice" to "Themes/岛屿.pulsetheme",
+                "choice" to choices.first().str("path"),
             )
         assertEquals("青屿", ThemeLayout(pick).name)
         assertTrue(
