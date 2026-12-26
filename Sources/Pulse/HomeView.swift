@@ -179,7 +179,7 @@ private struct HomeDigest: View {
                     HomePlans(plans: plans, date: cluster.date)
                 }
                 .padding(.top, 13)
-                .accessibilityHint("按到期顺序查看各台流量和剩余天数")
+                .accessibilityHint(plans.dated > 0 ? "按到期顺序查看各台服务器" : "按剩余流量查看各台服务器")
                 .accessibilityIdentifier("homePlans")
             }
         }

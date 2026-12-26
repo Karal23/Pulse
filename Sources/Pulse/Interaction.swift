@@ -101,9 +101,10 @@ extension View {
     // Keep the enclosing list cell stationary so a sort preserves the scroll offset.
     func comparisonReading(_ id: String, reduced: Bool) -> some View {
         ZStack(alignment: .leading) {
-            self.id(id).transition(.opacity)
+            self.id(id)
+                .transition(.asymmetric(insertion: .opacity, removal: .identity))
         }
-        .animation(reduced ? nil : .easeInOut(duration: 0.21), value: id)
+        .animation(reduced ? nil : .easeOut(duration: 0.18), value: id)
     }
 
     func readingSurface(radius: CGFloat = 24) -> some View {

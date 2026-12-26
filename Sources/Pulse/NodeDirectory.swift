@@ -48,7 +48,7 @@ struct NodeDirectory: View {
         ComparisonSection.allCases.filter { section in
             switch section {
             case .resources, .network: return true
-            case .plans: return cluster.members.contains { $0.plan.showsExpiry || $0.plan.showsTraffic }
+            case .plans: return !cluster.planColumns.isEmpty
             default:
                 return section.columns.contains { column in
                     cluster.members.contains { column.value($0, at: cluster.date) != nil }
@@ -82,10 +82,8 @@ struct NodeDirectory: View {
                             // Keep the title inside the jump target. List scrolls to
                             // the first row, leaving section headers above the bar.
                             VStack(alignment: .leading, spacing: 12) {
-                                let symbol = section == .resources ? "cpu" :
-                                    section == .plans ? "calendar" : "arrow.up.arrow.down"
-                                MachineHeader(section.rawValue, symbol: symbol, id: "table-" + section.prefix)
                                 if section == .resources {
+                                    ComparisonHeader(section: section, symbol: "cpu", detail: nil)
                                     ResourceTotals(cluster: scope, dashboard: dashboard, path: $path)
                                 } else if section == .plans {
                                     PlanTotals(cluster: scope)
@@ -94,6 +92,7 @@ struct NodeDirectory: View {
                                 }
                             }
                             .padding(.top, 4)
+                            .listRowSeparator(.hidden, edges: .bottom)
                             .id(section)
                             headings(section)
                                 .listRowInsets(.vertical, 0)
@@ -122,7 +121,7 @@ struct NodeDirectory: View {
                 guard let request else { return }
                 filter = request.filter
                 search = ""
-                captureOrder(request.section == .plans ? .expiry : nil)
+                captureOrder(request.section == .plans ? cluster.planOrder : nil)
                 self.request = nil
                 scroll(proxy, to: request.section)
             }
@@ -140,6 +139,11 @@ struct NodeDirectory: View {
         .searchToolbarBehavior(.minimize)
         .onAppear { if priorities.isEmpty && sortKey == nil { captureOrder(nil) } }
         .onChange(of: cluster.members.map(\.id)) { captureOrder(sortKey) }
+        .onChange(of: cluster.planColumns) {
+            if let sortKey, ComparisonSection.plans.columns.contains(sortKey), !cluster.planColumns.contains(sortKey) {
+                captureOrder(cluster.planOrder)
+            }
+        }
         .sensoryFeedback(.selection, trigger: sortKey)
     }
 
@@ -176,28 +180,33 @@ struct NodeDirectory: View {
                             else { expanded.insert(key) }
                         }
                     } label: {
-                        HStack {
-                            Text(key.rawValue).foregroundStyle(.primary)
-                            Spacer()
+                        HStack(spacing: 8) {
+                            if expanded.contains(key) && (key == .monthly || key == .transfer) {
+                                let down = sum(rows, key.columns[0])
+                                let up = sum(rows, key.columns[1])
+                                let totals = HStack(spacing: 12) {
+                                    Text("↓ " + down).foregroundStyle(Color.pulse)
+                                    Text("↑ " + up).foregroundStyle(Color.indigo)
+                                }
+                                .font(.footnote.monospacedDigit())
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel("合计下载 " + down + "，上传 " + up)
+                                ComparisonLine(leading: Text(key.rawValue), trailing: totals)
+                            } else {
+                                Text(key.rawValue)
+                            }
+                            Spacer(minLength: 0)
                             Image(systemName: expanded.contains(key) ? "minus.circle" : "plus.circle")
                                 .foregroundStyle(expanded.contains(key) ? Color.pulse : Color.secondary)
                                 .contentTransition(reduced ? .identity : .symbolEffect(.replace))
                         }
+                        .foregroundStyle(.primary)
                         .contentShape(.rect)
                     }
                     .buttonStyle(ReadingPress(tint: .pulse))
                     .accessibilityValue(expanded.contains(key) ? "已展开" : "已收起")
                     .accessibilityIdentifier("toggle-" + key.rawValue).id(key)
                     if expanded.contains(key) {
-                        if key == .monthly || key == .transfer {
-                            let down = key.columns[0]
-                            let up = key.columns[1]
-                            LabeledContent("合计") {
-                                Text("↓ " + sum(rows, down) + "   ↑ " + sum(rows, up))
-                            }
-                            .font(.footnote.monospacedDigit())
-                            .accessibilityIdentifier("sum-" + key.rawValue)
-                        }
                         headings(key).listRowInsets(.vertical, 0)
                         comparison(key, rows: rows)
                     }
@@ -219,7 +228,7 @@ struct NodeDirectory: View {
                 Menu {
                     Section("跳到") {
                         ForEach(sections, id: \.self) { section in
-                            Button(section.rawValue) {
+                            Button(section == .plans ? cluster.planHeading : section.rawValue) {
                                 expanded.insert(section)
                                 withAnimation(animation) { scroll(proxy, to: section) }
                             }
@@ -256,11 +265,33 @@ struct NodeDirectory: View {
         else { picker.pickerStyle(.segmented) }
     }
 
-    private func headings(_ section: ComparisonSection) -> some View {
-        let columns = section.columns
-        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
-                             : AnyLayout(HStackLayout(spacing: 6))
-        return layout {
+    private func columns(_ section: ComparisonSection) -> [ComparisonColumn] {
+        guard section == .plans else { return section.columns }
+        let columns = cluster.planColumns
+        return columns.count == 3 && !stacked ? [.expiry, .used, .balance] : columns
+    }
+
+    @ViewBuilder private func headings(_ section: ComparisonSection) -> some View {
+        let columns = columns(section)
+        if stacked {
+            Menu {
+                Button("恢复默认排序") { captureOrder(nil) }
+                ForEach(columns, id: \.self) { key in
+                    Button("按" + key.heading + "排序") { captureOrder(key == sortKey ? nil : key) }
+                }
+            } label: {
+                Label(columns.first(where: { $0 == sortKey }).map { "按" + $0.heading + "排序" } ?? "排序",
+                      systemImage: "arrow.up.arrow.down")
+                    .font(.subheadline).frame(minHeight: 44)
+            }
+        } else {
+            columnButtons(section, columns: columns)
+        }
+    }
+
+    private func columnButtons(_ section: ComparisonSection, columns: [ComparisonColumn]) -> some View {
+        let paired = section == .plans && columns.count == 3
+        return HStack(spacing: section.columnSpacing) {
             Button { captureOrder(nil) } label: {
                 HStack(spacing: 3) {
                     Text("名称")
@@ -276,7 +307,7 @@ struct NodeDirectory: View {
                     captureOrder(column == sortKey ? nil : column)
                 } label: {
                     HStack(spacing: 2) {
-                        Text(column.heading)
+                        Text(paired && column == .expiry ? "到期" : column.heading)
                         if column == sortKey {
                             Image(systemName: column.ascending ? "arrow.up" : "arrow.down")
                                 .font(.caption2.bold())
@@ -284,7 +315,7 @@ struct NodeDirectory: View {
                         }
                     }
                     .foregroundStyle(column == sortKey ? Color.pulse : .secondary)
-                    .lineLimit(stacked ? nil : 1).minimumScaleFactor(0.78)
+                    .lineLimit(1).minimumScaleFactor(0.82)
                     .padding(.vertical, 5)
                     .padding(.horizontal, column == sortKey ? 6 : 0)
                     .background {
@@ -293,7 +324,8 @@ struct NodeDirectory: View {
                                 .matchedGeometryEffect(id: section, in: activeColumn)
                         }
                     }
-                    .frame(width: stacked ? nil : width(column, in: section), alignment: section == .resources ? .center : .trailing)
+                    .frame(width: width(column, in: section),
+                           alignment: section == .resources || section == .network ? .center : .trailing)
                     .frame(minHeight: 44)
                     .contentShape(.rect)
                 }
@@ -310,7 +342,11 @@ struct NodeDirectory: View {
 
     private func width(_ column: ComparisonColumn, in section: ComparisonSection) -> CGFloat {
         if section == .resources { return 56 }
-        if section == .plans { return column == .expiry ? 91 : 64 }
+        if section == .network { return 92 }
+        if section == .plans {
+            if column == .expiry { return cluster.members.first?.plan.showsTraffic == true ? 60 : 128 }
+            return 82
+        }
         return section.columns.count == 2 ? 102 : 69
     }
 
@@ -321,23 +357,29 @@ struct NodeDirectory: View {
     }
 
     private func comparison(_ section: ComparisonSection, rows: [Server]) -> some View {
-        let columns = section.columns
+        let columns = columns(section)
         let samples = columns.map { column in rows.compactMap { column.value($0, at: cluster.date) } }
         let totals = samples.map { $0.reduce(0, +) }
         let maxima = samples.map { $0.max() }
         let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
-                             : AnyLayout(HStackLayout(spacing: 6))
+                             : AnyLayout(HStackLayout(spacing: section.columnSpacing))
         return ForEach(rows.enumerated(), id: \.offset) { _, server in
             NavigationLink(value: server.id) {
-                layout {
-                    Text(server.name).font(.subheadline.weight(.semibold)).lineLimit(stacked ? nil : 2)
-                        .truncationMode(.middle)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    ForEach(columns.indices, id: \.self) { i in
-                        ComparisonCell(server: server, date: cluster.date, key: columns[i],
-                                       total: section == .network ? totals[i] : nil,
-                                       maximum: section.primary ? nil : maxima[i], stacked: stacked)
-                            .frame(width: stacked ? nil : width(columns[i], in: section), alignment: .trailing)
+                Group {
+                    if section == .plans && !stacked && server.plan.showsTraffic {
+                        PlanComparisonRow(server: server, date: cluster.date, width: width(.used, in: .plans))
+                    } else {
+                        layout {
+                            Text(server.name).font(.subheadline.weight(.semibold)).lineLimit(stacked ? nil : 2)
+                                .truncationMode(.middle)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            ForEach(columns.indices, id: \.self) { i in
+                                ComparisonCell(server: server, date: cluster.date, key: columns[i],
+                                               total: section == .network ? totals[i] : nil,
+                                               maximum: section.primary ? nil : maxima[i], stacked: stacked)
+                                    .frame(width: stacked ? nil : width(columns[i], in: section), alignment: .trailing)
+                            }
+                        }
                     }
                 }
                 .frame(minHeight: 44)
@@ -347,6 +389,7 @@ struct NodeDirectory: View {
                 .comparisonReading(server.id, reduced: reduced)
             }
             .navigationLinkIndicatorVisibility(.hidden)
+            .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
             .listRowInsets(.vertical, 0)
             .accessibilityIdentifier(section.prefix + "-" + server.id)
         }

@@ -57,7 +57,7 @@ final class PreviewProtocol: URLProtocol {
         case "offline.test": code = 503
         case "pulse.test", "private.test", "gate.test", "turnstile.test", "revoke.test",
              "quiet.test", "slow.test", "live.test", "healthy.test", "fleet.test", "forty.test",
-             "outage.test", "sparse.test", "one.test", "change.test":
+             "outage.test", "sparse.test", "one.test", "change.test", "compare.test", "dates.test":
             code = 200
             let dashboard = Self.dashboard(now, host: host)
             if url.path.hasSuffix("/api/servers") {
@@ -89,7 +89,7 @@ final class PreviewProtocol: URLProtocol {
     static func dashboard(_ now: Double, host: String?) -> [String: Any] {
         let live = host == "live.test"
         let quiet = host == "quiet.test"
-        let healthy = host == "healthy.test" || host == "one.test" || host == "change.test"
+        let healthy = host == "healthy.test" || host == "one.test" || host == "change.test" || host == "compare.test"
         let nodes = [
             ("Tokyo Edge", "JP", "生产", 23.6, 47.0, 36),
             ("新加坡中转", "SG", "边缘", 8.2, 26.0, 58),
@@ -187,6 +187,21 @@ final class PreviewProtocol: URLProtocol {
             return row
         }
         if host == "one.test" { return ["servers": Array(servers.prefix(1))] }
+        if host == "dates.test" { return ["servers": servers, "sysConfig": ["show_tf": false]] }
+        if host == "compare.test" {
+            // Six healthy machines with different billing units, long dates and small network shares.
+            var rows = Array(servers.prefix(6))
+            let offsets: [Int?] = [28, 1731, nil, 305, 283, 21]
+            for index in rows.indices {
+                Self.setExpiry(&rows[index], days: offsets[index], now: now)
+                rows[index]["traffic_limit"] = [2700, 200, 0, 300, 2400, 300][index]
+                rows[index]["traffic_calc_type"] = "dl"
+                rows[index]["net_rx_monthly"] = [2.2, 7.3, 20, 160, 258, 8.4][index] * 1_073_741_824
+                rows[index]["net_in_speed"] = [1600, 54, 3635, 29696, 34816, 414][index]
+                rows[index]["net_out_speed"] = [139, 93, 110, 29696, 34406, 386][index]
+            }
+            return ["servers": rows]
+        }
         if host == "fleet.test" || host == "forty.test" {
             return variedPanel(servers, now: now, large: host == "forty.test")
         }
@@ -202,14 +217,18 @@ final class PreviewProtocol: URLProtocol {
     }
 
 
-    private static func addPlan(_ row: inout [String: Any], index: Int, now: Double) {
-        let offsets: [Int?] = [16, 3, 62, 0, -2, nil, 205]
-        if let days = offsets[index] {
+    private static func setExpiry(_ row: inout [String: Any], days: Int?, now: Double) {
+        if let days {
             let calendar = ServicePlan.calendar
             let date = calendar.date(byAdding: .day, value: days, to: Date(timeIntervalSince1970: now))!
             let bits = calendar.dateComponents([.year, .month, .day], from: date)
             row["expire_date"] = String(format: "%04d-%02d-%02d", bits.year!, bits.month!, bits.day!)
-        }
+        } else { row["expire_date"] = nil }
+    }
+
+    private static func addPlan(_ row: inout [String: Any], index: Int, now: Double) {
+        let offsets: [Int?] = [16, 3, 62, 0, -2, nil, 205]
+        setExpiry(&row, days: offsets[index], now: now)
         row["traffic_limit"] = ["200","80","500","128","120","", "1000"][index]
         row["traffic_calc_type"] = ["total","dl","ul","max","total","total","dl"][index]
         row["reset_day"] = index + 1

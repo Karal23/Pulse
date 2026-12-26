@@ -374,7 +374,14 @@ final class PulseUITests: XCTestCase {
         waitFor("adminAdd")
         tab("总览")
         XCTAssertEqual(waitFor("allNodes").label, "3/5 台在线")
-        XCTAssertFalse(waitFor("homePlans").label.contains("最近到期"))
+        let plans = waitFor("homePlans")
+        XCTAssertFalse(plans.label.contains("最近到期"))
+        plans.tap()
+        XCTAssertEqual(waitFor("table-plan").label, "套餐流量")
+        XCTAssertTrue(waitFor("sort-plan-剩余").isSelected)
+        XCTAssertFalse(element("sort-plan-到期时间").exists)
+        XCTAssertFalse(waitFor("plan-" + teamNodePrefix + "0").label.contains("到期"))
+        tab("总览")
         signOut()
         XCTAssertEqual(waitFor("allNodes").label, "1/3 台在线")
         XCTAssertFalse(element("server-" + teamNodePrefix + "0").exists)
@@ -645,6 +652,58 @@ final class PulseUITests: XCTestCase {
         removePanel(back: 1)
     }
 
+    func testDateOnlyComparisonKeepsCountdownAndSkipsHiddenUsage() {
+        launchUnconfigured()
+        enter("dates.test", into: "address")
+        waitFor("connect").tap()
+        waitFor("homePlans").tap()
+        XCTAssertEqual(waitFor("table-plan").label, "到期时间")
+        XCTAssertTrue(waitFor("sort-plan-到期时间").isSelected)
+        XCTAssertFalse(element("sort-plan-已用").exists)
+        XCTAssertFalse(element("sort-plan-剩余").exists)
+        XCTAssertFalse(waitFor("planTotals").label.contains("限额"))
+        XCTAssertTrue(waitFor("plan-node-3").label.contains("今天到期"))
+        XCTAssertTrue(waitFor("plan-node-6").label.contains("205 天后到期"))
+        removePanel()
+    }
+
+    func testComparisonPairsLongCountdownAndSmallSharesWithServer() {
+        launchUnconfigured()
+        enter("compare.test", into: "address")
+        waitFor("connect").tap()
+        waitFor("homePlans").tap()
+        let planTitle = waitFor("table-plan")
+        let coverage = waitFor("summary-plan")
+        XCTAssertEqual(coverage.label, "5 台有限额")
+        XCTAssertEqual(planTitle.frame.midY, coverage.frame.midY, accuracy: 2)
+        XCTAssertLessThan(planTitle.frame.maxX, coverage.frame.minX)
+        let node = waitFor("plan-node-1")
+        for value in ["1731 天后到期", "已用 7.3 GB", "剩余 193 GB"] {
+            XCTAssertTrue(node.label.contains(value), node.label)
+        }
+        XCTAssertEqual(node.frame.height, waitFor("plan-node-5").frame.height, accuracy: 1)
+        let unmetered = waitFor("plan-node-2")
+        XCTAssertTrue(unmetered.label.contains("未设限额") && unmetered.label.contains("未设到期日"))
+        section("实时网速")
+        let network = waitFor("table-network")
+        let monthly = waitFor("summary-network")
+        XCTAssertEqual(network.frame.midY, monthly.frame.midY, accuracy: 2)
+        XCTAssertTrue(monthly.label.contains("本月收发"))
+        let down = waitFor("total-download")
+        let up = waitFor("total-upload")
+        XCTAssertLessThan(down.frame.maxX, up.frame.minX)
+        XCTAssertEqual(down.frame.minY, up.frame.minY, accuracy: 1)
+        let low = waitFor("network-node-1")
+        XCTAssertTrue(low.label.contains("下载 54 B/s，占 <0.1%"), low.label)
+        waitFor("sort-network-上传").tap()
+        let major = waitFor("network-node-4")
+        XCTAssertTrue(major.label.contains("49.6%") && major.label.contains("53.1%"), major.label)
+        XCTAssertLessThan(major.frame.minY, low.frame.minY)
+        section("本月收发")
+        XCTAssertTrue(waitFor("toggle-本月收发").label.contains("合计下载 456 GB，上传 198 GB"))
+        removePanel()
+    }
+
     func testSlowPeriodChangeKeepsExpandedHistoryInPlace() async {
         launchUnconfigured()
         enter("slow.test", into: "address")
@@ -670,7 +729,7 @@ final class PulseUITests: XCTestCase {
         removePanel(back: 1)
     }
 
-    func testLossWarningPreservesHomeAndDetailPositions() async {
+    func testLossWarningPreservesHomeAndDetailPositions() async throws {
         launchUnconfigured()
         enter("change.test", into: "address")
         waitFor("connect").tap()
@@ -679,11 +738,16 @@ final class PulseUITests: XCTestCase {
         let start = row.frame
         let after = next.frame
         let warning = row.label.contains("需关注")
-        let changed = XCTNSPredicateExpectation(predicate: NSPredicate { object, _ in
-            guard let button = object as? XCUIElement else { return false }
-            return button.label.contains("需关注") != warning
-        }, object: row)
-        await fulfillment(of: [changed], timeout: 15)
+        // Capturing XCTest's entire debug hierarchy for every false predicate
+        // can skip a whole four-second warning cycle. Sample just this label.
+        let deadline = ContinuousClock.now + .seconds(15)
+        while row.label.contains("需关注") == warning {
+            guard ContinuousClock.now < deadline else {
+                XCTFail("15 秒内未观察到服务器警示切换")
+                return
+            }
+            try await Task.sleep(for: .milliseconds(200))
+        }
         XCTAssertEqual(row.frame, start)
         XCTAssertEqual(next.frame, after)
         XCTAssertTrue(row.label.contains("日本"))

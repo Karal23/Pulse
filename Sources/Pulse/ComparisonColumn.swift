@@ -2,7 +2,36 @@
 import SwiftUI
 import PulseCore
 
+extension Cluster {
+    // CFSM applies its visibility switches to the entire panel.
+    var planColumns: [ComparisonColumn] {
+        guard let plan = members.first?.plan else { return [] }
+        var columns: [ComparisonColumn] = plan.showsTraffic ? [.used, .balance] : []
+        if plan.showsExpiry { columns.append(.expiry) }
+        return columns
+    }
+
+    var planHeading: String {
+        if !planColumns.contains(.expiry) { return "套餐流量" }
+        if !planColumns.contains(.used) { return "到期时间" }
+        return ComparisonSection.plans.rawValue
+    }
+
+    var planOrder: ComparisonColumn? {
+        if members.contains(where: { $0.plan.expiry != nil }) { return .expiry }
+        if members.contains(where: { $0.allowance != nil }) { return .balance }
+        return nil
+    }
+}
+
 extension ComparisonSection {
+    var columnSpacing: CGFloat {
+        switch self {
+        case .network, .plans: 12
+        default: 6
+        }
+    }
+
     var columns: [ComparisonColumn] {
         switch self {
         case .resources: [.metric(.cpu), .metric(.memory), .metric(.disk)]
@@ -97,6 +126,49 @@ enum ComparisonColumn: Hashable {
     }
 }
 
+struct PlanComparisonRow: View {
+    let server: Server
+    let date: Date
+    let width: CGFloat
+
+    var body: some View {
+        HStack(spacing: ComparisonSection.plans.columnSpacing) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(server.name).font(.subheadline.weight(.semibold))
+                    .lineLimit(2).truncationMode(.middle)
+                if server.plan.showsExpiry {
+                    Text(server.plan.countdown(at: date))
+                        .font(.footnote).monospacedDigit()
+                        .foregroundStyle(server.plan.expiryTint(at: date))
+                        .lineLimit(1).minimumScaleFactor(0.82)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(spacing: 7) {
+                HStack(spacing: ComparisonSection.plans.columnSpacing) {
+                    amount(.used, color: .primary)
+                    amount(.balance, color: server.balanceTint)
+                }
+                if let allowance = server.allowance {
+                    Meter(percent: allowance.percent, height: 5)
+                }
+            }
+            .frame(width: width * 2 + ComparisonSection.plans.columnSpacing)
+        }
+        .padding(.vertical, 3)
+    }
+
+    private func amount(_ column: ComparisonColumn, color: Color) -> some View {
+        let text = column.text(server, at: date)
+        return LiveNumber(text)
+            .font(.system(.subheadline, design: .rounded, weight: .medium))
+            .foregroundStyle(color)
+            .lineLimit(1).minimumScaleFactor(0.8)
+            .frame(width: width, alignment: .trailing)
+            .accessibilityLabel(column.heading + " " + text)
+    }
+}
+
 struct ComparisonCell: View {
     let server: Server
     let date: Date
@@ -120,20 +192,22 @@ struct ComparisonCell: View {
         let value = key.value(server, at: date)
         let text = key.text(server, at: date)
         let share = value.flatMap { rate in total.flatMap { $0 > 0 ? rate * 100 / $0 : nil } }
-        return VStack(alignment: .trailing, spacing: 4) {
-            HStack(spacing: 4) {
-                if stacked { Text(key.heading).foregroundStyle(.secondary); Spacer() }
-                Text(text).foregroundStyle(tint)
-                    .lineLimit(stacked ? nil : 1).minimumScaleFactor(0.72)
-                    .contentTransition(reduced ? .identity : .numericText())
-                    .animation(reduced ? nil : .easeOut(duration: 0.24), value: text)
+        let speed = key == .metric(.download) || key == .metric(.upload)
+        return VStack(alignment: .trailing, spacing: speed && !stacked ? 1 : 4) {
+            let number = LiveNumber(text).foregroundStyle(speed && !stacked ? .primary : tint)
+            Group {
+                if stacked {
+                    ComparisonLine(leading: Text(key.heading).foregroundStyle(.secondary), trailing: number)
+                } else {
+                    number.lineLimit(1).minimumScaleFactor(0.8)
+                }
             }
             .font(.system(.subheadline, design: .rounded, weight: .medium))
             if let share {
-                HStack(spacing: 4) {
-                    Meter(percent: share, height: 4)
-                    Text(Format.percent(share, digits: 1)).font(.caption2).foregroundStyle(.secondary)
-                        .fixedSize()
+                HStack(spacing: 6) {
+                    if stacked { Meter(percent: share, height: 5) }
+                    Text(Format.percent(share, digits: 1)).font(.caption)
+                        .foregroundStyle(Color.primary.opacity(0.68)).fixedSize()
                 }
             } else if key == .used, let allowance = server.allowance {
                 Meter(percent: allowance.percent, height: 4)
@@ -150,6 +224,15 @@ struct ComparisonCell: View {
             }
         }
         .monospacedDigit()
+        .padding(.horizontal, speed && !stacked ? 7 : 0)
+        .frame(maxWidth: .infinity, minHeight: speed && !stacked ? 43 : 0, alignment: .trailing)
+        .background {
+            if !stacked, let share {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(tint.opacity(0.045 + min(100, share) * 0.0026))
+                    .animation(reduced ? nil : .smooth(duration: 0.3), value: share)
+            }
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(key.heading + " " + text + (share.map { "，占 " + Format.percent($0, digits: 1) } ?? ""))
     }

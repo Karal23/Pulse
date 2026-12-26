@@ -197,6 +197,7 @@ private struct MachineSnapshot: View {
                 .frame(maxWidth: 790)
                 .frame(maxWidth: .infinity)
             }
+            .scrollEdgeEffectStyle(.hard, for: .top)
             .onChange(of: expanded) { old, new in
                 guard let opened = new.subtracting(old).first else { return }
                 withAnimation(transition) { proxy.scrollTo(opened) }
