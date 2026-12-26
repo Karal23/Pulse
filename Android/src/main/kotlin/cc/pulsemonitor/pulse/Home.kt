@@ -7,7 +7,9 @@ import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.layout.*
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.*
@@ -19,7 +21,7 @@ internal fun Home(
     model: PulseModel,
     query: String,
     list: LazyListState,
-    open: (RowData) -> Unit,
+    open: (RowData, Rect?) -> Unit,
     compare: (String, Int) -> Unit,
     lines: () -> Unit,
 ) {
@@ -208,7 +210,7 @@ internal fun Home(
                 Modifier.animateItem().padding(bottom = if (layout.compact) 6.dp else 10.dp)
             if (columns == 1) {
                 val server = pair.first()
-                ServerTile(server, data.num("timestamp"), holder.press { open(server) })
+                ServerTile(server, data.num("timestamp"), holder.openTile(server, open))
             } else {
                 Row(
                     holder.height(IntrinsicSize.Min),
@@ -219,7 +221,7 @@ internal fun Home(
                             server,
                             data.num("timestamp"),
                             true,
-                            Modifier.weight(1f).fillMaxHeight().press { open(server) },
+                            Modifier.weight(1f).fillMaxHeight().openTile(server, open),
                         )
                     }
                     if (pair.size == 1) Spacer(Modifier.weight(1f))
@@ -457,4 +459,16 @@ internal fun ScopeChooser(model: PulseModel) {
             }
         }
     }
+}
+
+@Composable
+private fun Modifier.openTile(
+    server: RowData,
+    open: (RowData, Rect?) -> Unit,
+): Modifier {
+    var position by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    return onPlaced { position = it }
+        .press {
+            open(server, position?.takeIf { it.isAttached }?.boundsInRoot())
+        }
 }

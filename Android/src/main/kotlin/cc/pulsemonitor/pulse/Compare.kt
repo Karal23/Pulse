@@ -128,6 +128,15 @@ internal fun Segments(options: List<String>, index: Int, change: (Int) -> Unit) 
             .padding(2.dp)
     ) {
         val unit = maxWidth / options.size
+        Box(Modifier.matchParentSize()) {
+            Box(
+                Modifier.offset { IntOffset((unit * position).roundToPx(), 0) }
+                    .width(unit)
+                    .fillMaxHeight()
+                    .shadow(1.dp, capsule)
+                    .background(if (p.dark) Color(0xFF626267) else Color.White, capsule)
+            )
+        }
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
             options.forEachIndexed { i, label ->
                 Box(
@@ -138,13 +147,6 @@ internal fun Segments(options: List<String>, index: Int, change: (Int) -> Unit) 
                         .press { change(i) },
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (i == index)
-                        Box(
-                            Modifier.matchParentSize()
-                                .offset { IntOffset((unit * (position - i)).roundToPx(), 0) }
-                                .shadow(1.dp, capsule)
-                                .background(if (p.dark) Color(0xFF626267) else Color.White, capsule)
-                        )
                     Label(
                         label,
                         13,

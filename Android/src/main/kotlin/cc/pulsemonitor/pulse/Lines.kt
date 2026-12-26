@@ -42,6 +42,7 @@ internal fun Lines(
     list: LazyListState,
     selected: LineSelection?,
     refresh: Int,
+    active: Boolean,
     choose: (LineSelection?) -> Unit,
     open: (RowData, LineFocus) -> Unit,
 ) {
@@ -111,7 +112,8 @@ internal fun Lines(
                 .map { it.str("id") }
                 .toSet()
         }
-    LaunchedEffect(foreground, pending, refresh, retry) {
+    LaunchedEffect(active, foreground, pending, refresh, retry) {
+        if (!active) return@LaunchedEffect
         foreground.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
             if (pending.isNotEmpty()) {
                 while (true) {
