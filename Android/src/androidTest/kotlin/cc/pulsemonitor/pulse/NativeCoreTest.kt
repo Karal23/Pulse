@@ -122,6 +122,10 @@ class NativeCoreTest {
             val fleet = connect("fleet.test")
             assertEquals(6, fleet.rows("servers").size)
             assertEquals(6, fleet.getInt("online"))
+            val delayed = fleet.rows("servers").single { it.rising() }
+            assertTrue(delayed.flag("online"))
+            assertEquals("1 条线路延迟升高", delayed.str("attention"))
+            assertEquals(1, fleet.rows("servers").count { it.has("attention") })
             assertEquals("630 GB", fleet.traffic("remaining"))
             assertFalse(fleet.flag("manager"))
             for (op in listOf("deleteNode", "saveSite", "assignments", "saveAssignments")) {

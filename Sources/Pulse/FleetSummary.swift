@@ -102,7 +102,7 @@ struct ComparisonHeader: View {
 
     var body: some View {
         let heading = HStack(spacing: 9) {
-            Image(systemName: symbol).foregroundStyle(Color.pulse)
+            Image(systemName: symbol).foregroundStyle(.tint)
                 .frame(minWidth: 22).accessibilityHidden(true)
             Text(title ?? section.rawValue)
         }

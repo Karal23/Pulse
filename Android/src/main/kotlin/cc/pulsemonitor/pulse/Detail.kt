@@ -13,6 +13,10 @@ import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.*
 import androidx.lifecycle.Lifecycle
@@ -121,20 +125,7 @@ internal fun Detail(
     }
     val online = node.flag("online")
     val pins = node.flag("pinned")
-    val drops =
-        node
-            .rows("lines")
-            .filter { it.flag("active") }
-            .mapNotNull { it.num("loss") }
-            .filter { it > 0 }
-    val fullyLost = drops.count { it >= 100.0 }
-    val warning =
-        when {
-            !online -> null
-            fullyLost > 0 -> "$fullyLost 条线路全丢包"
-            drops.isNotEmpty() -> "${drops.size} 条线路丢包"
-            else -> null
-        }
+    val warning = node.str("attention")
     val order =
         LocalLayout.current.detail.filter { key ->
             when (key) {
@@ -201,20 +192,39 @@ internal fun Detail(
                     )
                     Label("回到最新", 13, p.accent)
                 }
-            } else {
-                Box(
-                    Modifier.size(15.dp).background(if (online) p.ocean else p.danger, capsule),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Symbol(if (online) "check" else "close", 11, Color.White)
+            } else if (warning.isNotEmpty()) {
+                Symbol("alert", 17, p.amber)
+                // Keep the period control and the chart in place as warnings change.
+                BoxWithConstraints(Modifier.weight(1f)) {
+                    val measure = rememberTextMeasurer()
+                    val style = TextStyle(fontSize = 15.sp, fontWeight = medium)
+                    val fits =
+                        measure.measure(warning, style, maxLines = 1).size.width <=
+                            constraints.maxWidth
+                    val count = 1 + warning.count { it == '，' }
+                    Label(
+                        if (fits) warning else "$count 项需关注",
+                        15,
+                        p.text,
+                        medium,
+                        Modifier.clearAndSetSemantics { contentDescription = warning },
+                    )
                 }
+            } else {
+                if (online) {
+                    Box(
+                        Modifier.size(15.dp).background(p.ocean, capsule),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Symbol("check", 11, Color.White)
+                    }
+                } else Symbol("offline", 17, p.danger)
                 Label(if (online) "在线" else "离线", 15, p.text, semi)
                 Label(
-                    warning ?: ageText(node.num("updated"), now),
+                    ageText(node.num("updated"), now),
                     14,
-                    if (warning == null) p.muted else if (fullyLost > 0) p.danger else p.amber,
+                    p.muted,
                     modifier = Modifier.weight(1f),
-                    maxLines = 2,
                 )
             }
             Box {

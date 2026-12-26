@@ -140,7 +140,12 @@ internal fun Home(
                     item("totals") {
                         Row(
                             Modifier.fillMaxWidth()
-                                .padding(start = 7.dp, end = 7.dp, top = 6.dp, bottom = 13.dp),
+                                .padding(
+                                    start = 7.dp,
+                                    end = 7.dp,
+                                    top = 6.dp,
+                                    bottom = if (layout.compact) 9.dp else 13.dp,
+                                ),
                             horizontalArrangement = Arrangement.spacedBy(9.dp),
                         ) {
                             listOf("down", "up", "monthly").forEach { key ->
@@ -187,7 +192,9 @@ internal fun Home(
             }
         item("heading") {
             Row(
-                Modifier.fillMaxWidth().heightIn(min = 58.dp).padding(horizontal = 6.dp),
+                Modifier.fillMaxWidth()
+                    .heightIn(min = if (layout.compact) 56.dp else 58.dp)
+                    .padding(horizontal = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Label(if (query.isBlank()) "服务器" else "找到 ${rows.size} 台", 19, p.text, bold)
@@ -216,12 +223,14 @@ internal fun Home(
                     holder.height(IntrinsicSize.Min),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    val hasSubtitle = pair.any { it.subtitle().isNotEmpty() }
                     for (server in pair) key(server.str("id")) {
                         InstrumentTile(
                             server,
                             data.num("timestamp"),
                             true,
                             Modifier.weight(1f).fillMaxHeight().openTile(server, open),
+                            reserveSubtitle = hasSubtitle,
                         )
                     }
                     if (pair.size == 1) Spacer(Modifier.weight(1f))

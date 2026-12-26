@@ -99,15 +99,18 @@ struct NodeDirectory: View {
                                 }
                             }
                             .padding(.top, 4)
+                            .listRowBackground(tableSurface(.top))
                             .listRowSeparator(.hidden, edges: .bottom)
                             .id(section)
                             headings(section)
+                                .listRowBackground(tableSurface())
                                 .listRowInsets(.vertical, 0)
                             if section == .resources {
-                                ForEach(rows.enumerated(), id: \.offset) { _, server in
+                                ForEach(rows.enumerated(), id: \.offset) { index, server in
                                     ServerLink(server: server, online: server.isOnline(at: cluster.date), day: cluster.billingDay,
                                                dashboard: dashboard, style: stacked || fullReadings ? .complete : .compact,
                                                rise: rises[server.id], path: $path)
+                                        .listRowBackground(tableSurface(index == rows.count - 1 ? .bottom : nil))
                                         .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
                                         .listRowInsets(.vertical, 0)
                                 }
@@ -168,7 +171,7 @@ struct NodeDirectory: View {
                                 LabeledContent(label, value: "\(region.online)/\(region.count) 台在线")
                                     .font(.subheadline.weight(.medium)).monospacedDigit()
                                 GeometryReader { frame in
-                                    Capsule().fill(Color.pulse.opacity(0.65))
+                                    Capsule().fill(theme.accent.opacity(0.65))
                                         .frame(width: frame.size.width * CGFloat(region.count) / CGFloat(rows.count))
                                 }
                                 .frame(height: 5)
@@ -204,13 +207,13 @@ struct NodeDirectory: View {
                             }
                             Spacer(minLength: 0)
                             Image(systemName: expanded.contains(key) ? "minus.circle" : "plus.circle")
-                                .foregroundStyle(expanded.contains(key) ? Color.pulse : Color.secondary)
+                                .foregroundStyle(expanded.contains(key) ? theme.accent : Color.secondary)
                                 .contentTransition(reduced ? .identity : .symbolEffect(.replace))
                         }
                         .foregroundStyle(.primary)
                         .contentShape(.rect)
                     }
-                    .buttonStyle(ReadingPress(tint: .pulse))
+                    .buttonStyle(ReadingPress(tint: theme.accent))
                     .accessibilityValue(expanded.contains(key) ? "已展开" : "已收起")
                     .accessibilityIdentifier("toggle-" + key.rawValue).id(key)
                     if expanded.contains(key) {
@@ -330,13 +333,13 @@ struct NodeDirectory: View {
                                 .transition(.scale(scale: 0.65).combined(with: .opacity))
                         }
                     }
-                    .foregroundStyle(column == sortKey ? Color.pulse : .secondary)
+                    .foregroundStyle(column == sortKey ? theme.accent : .secondary)
                     .lineLimit(1).minimumScaleFactor(0.82)
                     .padding(.vertical, 5)
                     .padding(.horizontal, column == sortKey ? 6 : 0)
                     .background {
                         if column == sortKey {
-                            Capsule().fill(Color.pulse.opacity(0.10))
+                            Capsule().fill(theme.accent.opacity(0.10))
                                 .matchedGeometryEffect(id: section, in: activeColumn)
                         }
                     }
@@ -372,6 +375,10 @@ struct NodeDirectory: View {
         return Format.bytes(values.reduce(0, +), base: cluster.trafficBase) + (values.count < rows.count ? "（部分）" : "")
     }
 
+    private func tableSurface(_ edge: VerticalEdge? = nil) -> TableSurface? {
+        theme.design.surface == .plain ? nil : TableSurface(edge: edge)
+    }
+
     private func comparison(_ section: ComparisonSection, rows: [Server]) -> some View {
         let columns = columns(section)
         let totals = section == .network ? columns.map { column in
@@ -382,7 +389,7 @@ struct NodeDirectory: View {
         }
         let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
                              : AnyLayout(HStackLayout(spacing: section.columnSpacing))
-        return ForEach(rows.enumerated(), id: \.offset) { _, server in
+        return ForEach(rows.enumerated(), id: \.offset) { index, server in
             NavigationLink(value: server.id) {
                 Group {
                     if section == .plans && !stacked && server.plan.showsTraffic {
@@ -408,6 +415,7 @@ struct NodeDirectory: View {
                 .comparisonReading(server.id, reduced: reduced)
             }
             .navigationLinkIndicatorVisibility(.hidden)
+            .listRowBackground(section.primary ? tableSurface(index == rows.count - 1 ? .bottom : nil) : nil)
             .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
             .listRowInsets(.vertical, 0)
             .accessibilityIdentifier(section.prefix + "-" + server.id)
@@ -433,6 +441,32 @@ struct NodeDirectory: View {
             return key.ascending ? left < right : left > right
         }
         ranks = Dictionary(uniqueKeysWithValues: sorted.enumerated().map { ($1.id, $0) })
+    }
+}
+
+/// Keep native list rows and separators. Draw the ends only on the first and
+/// last rows so each table has one continuous outline at any scroll position.
+private struct TableSurface: View {
+    let edge: VerticalEdge?
+    @Environment(\.pulseTheme) private var theme
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let dark = scheme == .dark
+        Color.surface.overlay {
+            switch theme.design.surface {
+            case .tinted:
+                LinearGradient(colors: [theme.accent.opacity(dark ? 0.15 : 0.075), .clear],
+                               startPoint: .leading, endPoint: .trailing)
+            case .outline:
+                RoundedRectangle(cornerRadius: 26, style: .continuous)
+                    .strokeBorder(theme.accent.opacity(dark ? 0.52 : 0.32), lineWidth: 1)
+                    .padding(.top, edge == .top ? 0 : -36)
+                    .padding(.bottom, edge == .bottom ? 0 : -36)
+                    .clipped()
+            case .plain: EmptyView()
+            }
+        }
     }
 }
 #endif

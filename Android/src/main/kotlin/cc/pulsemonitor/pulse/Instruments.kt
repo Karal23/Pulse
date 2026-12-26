@@ -68,23 +68,28 @@ internal fun InstrumentTile(
     now: Double?,
     grid: Boolean,
     modifier: Modifier = Modifier,
+    reserveSubtitle: Boolean = false,
 ) {
     val p = ink
     val theme = LocalLayout.current
     val style = theme.style
-    val large = LocalDensity.current.fontScale > 1.16f
+    val density = LocalDensity.current
+    val large = density.fontScale > 1.16f
     val inline = !grid && !large && style.rows.firstOrNull() == "speed"
+
+    // Android fallback glyphs can make a Chinese name taller than its Latin neighbour.
+    // Align the reading rows without clipping accents or scaling down the text.
+    fun line(height: Int): Modifier =
+        if (!grid) Modifier
+        else Modifier.height(with(density) { height.sp.toDp() }).wrapContentHeight(unbounded = true)
+    val caption = line(15)
+
     Tile(modifier, 23) {
         Column(
             Modifier.fillMaxWidth()
                 .padding(
                     horizontal = if (grid) 12.dp else 16.dp,
-                    vertical =
-                        when {
-                            !theme.compact -> 13.dp
-                            grid -> 11.dp
-                            else -> 9.dp
-                        },
+                    vertical = if (grid || !theme.compact) 13.dp else 9.dp,
                 ),
             verticalArrangement =
                 Arrangement.spacedBy(
@@ -107,7 +112,7 @@ internal fun InstrumentTile(
                         17,
                         p.text,
                         semi,
-                        Modifier.weight(1f),
+                        Modifier.weight(1f).then(line(22)),
                         maxLines = if (large) 2 else 1,
                     )
                     if (server.flag("pinned")) Symbol("pinned", 15, p.accent)
@@ -115,12 +120,12 @@ internal fun InstrumentTile(
                         Label(subtitle, 14, p.muted, modifier = Modifier.widthIn(max = 126.dp))
                     if (!grid) Symbol("chevron", 14, p.hint)
                 }
-                if ((grid || large) && subtitle.isNotEmpty())
+                if (reserveSubtitle || (grid || large) && subtitle.isNotEmpty())
                     Label(
                         subtitle,
                         14,
                         p.muted,
-                        modifier = Modifier.padding(start = 19.dp, top = 2.dp),
+                        modifier = Modifier.padding(start = 19.dp, top = 2.dp).then(line(18)),
                     )
             }
             val online = server.flag("online")
@@ -142,13 +147,19 @@ internal fun InstrumentTile(
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             if (ring) Ring(value, grid)
-                            Label(cardMetrics.getValue(key), if (grid) 12 else 13, p.muted)
+                            Label(
+                                cardMetrics.getValue(key),
+                                if (grid) 12 else 13,
+                                p.muted,
+                                modifier = caption,
+                            )
                             if (!ring) {
                                 Label(
                                     percent(value),
                                     if (grid) 15 else 17,
                                     if ((value ?: 0.0) >= 90.0) p.amber else p.text,
                                     semi,
+                                    modifier = line(19),
                                 )
                                 if (style.gauge != "value") Meter(value)
                             }
@@ -193,12 +204,14 @@ internal fun InstrumentTile(
                                         " " + (delay?.let { decimal(it, 0) + " ms" } ?: "—"),
                                         if (grid) 12 else 13,
                                         p.muted,
+                                        modifier = caption,
                                     )
                                 }
                                 Label(
                                     "丢包 " + percent(loss, 1),
                                     if (grid) 12 else 13,
                                     if ((loss ?: 0.0) > 0) p.amber else p.muted,
+                                    modifier = caption,
                                 )
                             }
                         }
@@ -218,6 +231,7 @@ internal fun InstrumentTile(
                                             if (grid) 12 else 13,
                                             server.balanceInk(p),
                                             medium,
+                                            modifier = caption,
                                         )
                                     }
                                 }
@@ -230,6 +244,7 @@ internal fun InstrumentTile(
                                             if (grid) 12 else 13,
                                             color,
                                             medium,
+                                            modifier = caption,
                                         )
                                     }
                                 }

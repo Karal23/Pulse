@@ -157,19 +157,7 @@ private struct MachineSnapshot: View {
     private var active: Measurements { cursor?.metrics ?? window.latest }
     private var online: Bool { server.isOnline(at: monitor.lastContact ?? .now) }
     private var attention: String? {
-        guard online else { return nil }
-        var notes = [String]()
-        let readings = server.metrics
-        let high = Metric.resources.filter { $0.needsAttention(readings.value($0)) }
-        if !high.isEmpty {
-            notes.append(high.map { $0.title(in: dashboard) }.joined(separator: "、") + "偏高")
-        }
-        let drops = readings.activeProbes.compactMap { readings.value(.loss($0)) }.filter { $0 > 0 }
-        let full = drops.filter { $0 >= 100 }.count
-        if full > 0 { notes.append("\(full) 条线路全丢包") }
-        if drops.count > full { notes.append("\(drops.count - full) 条线路丢包") }
-        if !rises.isEmpty { notes.append("\(rises.count) 条线路延迟升高") }
-        return notes.isEmpty ? nil : notes.joined(separator: "，")
+        online ? server.metrics.attentionSummary(elevatedRoutes: rises.count) : nil
     }
     private var scaleWidth: CGFloat { stacked ? 72 : 54 }
     private var compactInset: CGFloat { expanded.contains(where: hasTrend) ? scaleWidth : 0 }

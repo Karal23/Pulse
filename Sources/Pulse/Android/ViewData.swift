@@ -75,7 +75,12 @@ import PulseCore
                 case .komari: true
                 }
             }
-            row["lines"] = (probes[server.id] ?? []).map { line -> Object in
+            let lines = probes[server.id] ?? []
+            let rises = lines.count { $0.elevated }
+            if server.isOnline(at: scope.date), rises > 0 || server.metrics.needsAttention {
+                row["attention"] = server.metrics.attentionSummary(elevatedRoutes: rises)
+            }
+            row["lines"] = lines.map { line -> Object in
                 var reading: Object = ["label": server.name(for: line.probe, on: dashboard),
                     "probe": line.probe.rawValue, "elevated": line.elevated, "active": line.active,
                     "pingHistory": line.history.map(\.ping), "lossHistory": line.history.map(\.loss),

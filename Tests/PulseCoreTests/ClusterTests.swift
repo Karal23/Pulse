@@ -18,6 +18,18 @@ private func samplePanel() throws -> Dashboard {
     """.utf8))
 }
 
+@Test func detailAttentionKeepsDifferentKindsOfLossAndHighReadingsDistinct() throws {
+    let readings = try JSONDecoder().decode(Measurements.self, from: Data("""
+    {"cpu":90,"ram_total":100,"ram_used":93,"disk_used":20,"disk_total":100,
+     "loss_ct":100,"loss_cu":7,"loss_cm":0,"loss_bd":false}
+    """.utf8))
+    #expect(readings.attentionSummary(elevatedRoutes: 2) ==
+            "CPU、内存偏高，1 条线路全丢包，1 条线路丢包，2 条线路延迟升高")
+    let normal = Measurements(bytes: [.cpu: 89])
+    #expect(normal.attentionSummary(elevatedRoutes: 0) == nil)
+    #expect(normal.attentionSummary(elevatedRoutes: 1) == "1 条线路延迟升高")
+}
+
 @Test func capacityIsWeightedAndReportsPartialCoverage() throws {
     let data = try samplePanel()
     let all = Cluster(data, at: contact)

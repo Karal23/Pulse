@@ -251,6 +251,22 @@ package struct Measurements: Decodable, Equatable, Sendable {
             || probes.contains { Metric.loss($0.key).needsAttention($0.value.loss) }
     }
 
+    /// Describe current readings only. A delayed route is relative to this
+    /// machine's history and does not by itself change its online state.
+    package func attentionSummary(elevatedRoutes: Int) -> String? {
+        var notes = [String]()
+        let high = [(Metric.cpu, "CPU"), (.memory, "内存"), (.disk, "磁盘")].compactMap { metric, name in
+            metric.needsAttention(value(metric)) ? name : nil
+        }
+        if !high.isEmpty { notes.append(high.joined(separator: "、") + "偏高") }
+        let drops = probes.values.compactMap(\.loss).filter { $0 > 0 }
+        let full = drops.count { $0 >= 100 }
+        if full > 0 { notes.append("\(full) 条线路全丢包") }
+        if drops.count > full { notes.append("\(drops.count - full) 条线路丢包") }
+        if elevatedRoutes > 0 { notes.append("\(elevatedRoutes) 条线路延迟升高") }
+        return notes.isEmpty ? nil : notes.joined(separator: "，")
+    }
+
     package func value(_ metric: Metric) -> Double? {
         switch metric {
         case .cpu: self[.cpu]
