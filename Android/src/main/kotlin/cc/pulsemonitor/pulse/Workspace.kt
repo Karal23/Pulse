@@ -13,6 +13,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.layer.*
@@ -44,6 +46,8 @@ internal fun Workspace(model: PulseModel) {
     var modal by remember { mutableStateOf("") }
     var tab by rememberSaveable(session) { mutableIntStateOf(0) }
     var search by remember(session, tab) { mutableStateOf(false) }
+    val searchField = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
     var query by remember(session, tab) { mutableStateOf("") }
     var filter by rememberSaveable(session) { mutableIntStateOf(0) }
     var target by remember(session) { mutableStateOf("") }
@@ -88,6 +92,9 @@ internal fun Workspace(model: PulseModel) {
         search = false
     }
     LaunchedEffect(count) { if (tab >= count) tab = 0 }
+    // Request focus only when opening search. The list is composed again
+    // when returning from a server, including during a back gesture.
+    LaunchedEffect(search) { if (search) searchField.requestFocus() }
     LaunchedEffect(current, node == null) { if (current != null && node == null) closeRoute(tab) }
     when (modal) {
         "new",
@@ -113,6 +120,7 @@ internal fun Workspace(model: PulseModel) {
     val index = tab
     fun open(server: RowData, focus: LineFocus? = null, origin: Rect? = null) {
         if (routes[index] != null) return
+        if (search) focusManager.clearFocus()
         routes[index] = NodeRoute(server.str("id"), focus, origin)
         detailLists[index].requestScrollToItem(0)
     }
@@ -175,7 +183,7 @@ internal fun Workspace(model: PulseModel) {
                     pop,
                     collection = {
                         if (tab == 0) PageBackground(false)
-                        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+                        Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
                             if (tab != 3) {
                                 Box(
                                     Modifier.fillMaxWidth()
@@ -243,7 +251,7 @@ internal fun Workspace(model: PulseModel) {
                                         if (tab < 3)
                                             PanelButton(
                                                 if (search) "close" else "search",
-                                                "搜索服务器",
+                                                if (search) "关闭搜索" else "搜索服务器",
                                             ) {
                                                 search = !search
                                                 query = ""
@@ -268,7 +276,10 @@ internal fun Workspace(model: PulseModel) {
                                     }
                                 }
                                 if (search)
-                                    Tile(Modifier.padding(horizontal = 16.dp)) {
+                                    Tile(
+                                        Modifier.padding(horizontal = 16.dp)
+                                            .focusRequester(searchField)
+                                    ) {
                                         Entry(query, "搜索服务器、地区或分组", "search") { query = it }
                                     }
                             }
