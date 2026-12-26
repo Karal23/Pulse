@@ -9,6 +9,7 @@ import androidx.compose.runtime.*
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import java.security.KeyStore
+import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -16,6 +17,7 @@ import javax.crypto.spec.GCMParameterSpec
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.json.JSONArray
 import org.json.JSONObject
 
 internal object Bridge {
@@ -29,6 +31,18 @@ internal object Bridge {
         val payload = JSONObject(fields).put("op", op).toString().toByteArray()
         return JSONObject(invoke(payload).decodeToString())
     }
+
+    // A blocking JNI call cannot see coroutine cancellation on its own.
+    suspend fun downloadTheme(fields: Map<String, String>): JSONObject =
+        suspendCancellableCoroutine { result ->
+            val id = mapOf("requestID" to UUID.randomUUID().toString())
+            val pool = Dispatchers.IO.asExecutor()
+            result.invokeOnCancellation { pool.execute { execute("cancelTheme", id) } }
+            pool.execute {
+                if (result.isActive)
+                    result.resumeWith(runCatching { execute("themeRepository", fields + id) })
+            }
+        }
 }
 
 private class PanelVault(context: Context) {
@@ -128,8 +142,16 @@ internal class PulseModel(app: Application) : AndroidViewModel(app) {
     var presets by mutableStateOf<List<ThemeLayout>>(emptyList())
         private set
 
+    var recent by mutableStateOf<List<ThemeLayout>>(emptyList())
+        private set
+
     fun applyTheme(layout: ThemeLayout) {
-        preferences.edit().putString("layout", layout.document()).apply()
+        val edit = preferences.edit().putString("layout", layout.document())
+        if (layout !in presets) {
+            recent = listOf(layout) + recent.filterNot { it.name == layout.name }.take(7)
+            edit.putString("recent", JSONArray(recent.map { it.document() }).toString())
+        }
+        edit.apply()
         theme = layout
     }
 
@@ -163,6 +185,16 @@ internal class PulseModel(app: Application) : AndroidViewModel(app) {
                 val response = perform("restore") ?: return@launch
                 accents = response.rows("accents")
                 presets = response.rows("presets").map(::ThemeLayout)
+                preferences.getString("recent", null)?.let { cache ->
+                    recent =
+                        withContext(Dispatchers.IO) {
+                            val entries = runCatching { JSONArray(cache) }.getOrDefault(JSONArray())
+                            (0 until minOf(8, entries.length())).mapNotNull { index ->
+                                runCatching { ThemeLayout.read(entries.getString(index)) }
+                                    .getOrNull()
+                            }
+                        }
+                }
                 preferences.getString("layout", null)?.let { saved ->
                     theme =
                         withContext(Dispatchers.IO) {

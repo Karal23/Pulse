@@ -9,6 +9,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.*
 import androidx.compose.ui.unit.*
@@ -36,6 +37,16 @@ internal fun Home(
                 .sortedBy { if (it.flag("pinned")) -1 else rank[it.str("id")] ?: 2 }
         }
     val wideType = LocalDensity.current.fontScale > 1.18f
+    val columns =
+        if (
+            layout.style.layout == "grid" &&
+                LocalDensity.current.fontScale < 1.12f &&
+                LocalWindowInfo.current.containerSize.width >=
+                    with(LocalDensity.current) { 360.dp.roundToPx() }
+        )
+            2
+        else 1
+    val groups = remember(rows, columns) { rows.chunked(columns) }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         state = list,
@@ -192,14 +203,28 @@ internal fun Home(
                 ScopeChooser(model)
             }
         }
-        items(rows, key = { "server:" + it.str("id") }) { server ->
-            ServerTile(
-                server,
-                data.num("timestamp"),
-                Modifier.animateItem().padding(bottom = if (layout.compact) 6.dp else 10.dp).press {
-                    open(server)
-                },
-            )
+        items(groups, key = { "server:" + it.first().str("id") }) { pair ->
+            val holder =
+                Modifier.animateItem().padding(bottom = if (layout.compact) 6.dp else 10.dp)
+            if (columns == 1) {
+                val server = pair.first()
+                ServerTile(server, data.num("timestamp"), holder.press { open(server) })
+            } else {
+                Row(
+                    holder.height(IntrinsicSize.Min),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    for (server in pair) key(server.str("id")) {
+                        InstrumentTile(
+                            server,
+                            data.num("timestamp"),
+                            true,
+                            Modifier.weight(1f).fillMaxHeight().press { open(server) },
+                        )
+                    }
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
         }
         if (rows.isEmpty())
             item("empty") {
@@ -288,6 +313,15 @@ internal fun StatusMark(server: RowData, size: Int = 16) {
 
 @Composable
 internal fun ServerTile(server: RowData, now: Double?, modifier: Modifier = Modifier) {
+    val style = LocalLayout.current.style
+    if (
+        style.gauge != "meter" ||
+            style.metrics != resources.keys.toList() ||
+            style.rows != listOf("speed", "plan")
+    ) {
+        InstrumentTile(server, now, false, modifier)
+        return
+    }
     val p = ink
     val larger = LocalDensity.current.fontScale > 1.12f
     Tile(modifier, 22) {

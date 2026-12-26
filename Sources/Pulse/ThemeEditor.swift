@@ -70,7 +70,11 @@ struct ThemeEditor: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.dynamicTypeSize) private var typeSize
     @AppStorage(PulseTheme.preference) private var stored = Data()
+    @AppStorage("pulse.theme.recent") private var recentData = Data()
     @State private var draft: PulseTheme
+    @State private var previous: PulseTheme?
+    @State private var busy = false
+    @State private var editing = false
     @State private var page = Page.home
     @State private var importing = false
     @State private var exporting = false
@@ -84,7 +88,7 @@ struct ThemeEditor: View {
         self.modal = modal
     }
 
-    private enum Page: String, CaseIterable {
+    enum Page: String, CaseIterable {
         case home = "总览", comparison = "对比", detail = "单机"
     }
 
@@ -122,58 +126,58 @@ struct ThemeEditor: View {
             VStack(spacing: 16) {
                 HStack {
                     Circle().fill(draft.accent).frame(width: 15, height: 15)
-                    TextField("主题名称", text: $draft.name)
-                        .font(.title2.bold()).submitLabel(.done)
-                        .accessibilityIdentifier("themeName")
-                    Text(theme == draft ? "使用中" : "预览").foregroundStyle(.secondary).font(.subheadline)
-                }
-                presets
-                HStack {
-                    imports.frame(maxWidth: .infinity)
-                    Divider().frame(height: 22)
-                    Menu("导出主题") {
-                        Button("存入 Pulse 文件夹", systemImage: "folder.badge.plus") { save() }
-                            .accessibilityIdentifier("themeSaveHere")
-                        Button("选择位置…", systemImage: "square.and.arrow.up") { exporting = true }
-                            .accessibilityIdentifier("themeSaveAs")
-                    }.frame(maxWidth: .infinity)
-                        .accessibilityIdentifier("themeExport")
-                }
-                .font(.body.weight(.medium))
-                .padding(.vertical, 13)
-                .background(Color.surface, in: .capsule)
-                if let saved {
-                    ShareLink(item: saved) { Label(saved.lastPathComponent, systemImage: "square.and.arrow.up") }
-                        .font(.subheadline).accessibilityIdentifier("themeShare")
-                }
-                Picker("页面", selection: $page) {
-                    ForEach(Page.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                cards
-                VStack {
-                    accents
-                    Divider()
-                    Toggle("紧凑排列", isOn: $draft.compact).accessibilityIdentifier("themeCompact")
-                    Divider()
-                    HStack(spacing: 14) {
-                        Text("圆角")
-                        Slider(value: Binding(get: { Double(draft.radius) }, set: { draft.radius = Int($0) }),
-                               in: 12...30, step: 1)
-                            .accessibilityLabel("圆角")
-                        Text("\(draft.radius)").monospacedDigit().foregroundStyle(.secondary)
+                    if editing {
+                        TextField("主题名称", text: $draft.name)
+                            .font(.title2.bold()).submitLabel(.done)
+                            .accessibilityIdentifier("themeName")
+                        Button("收起") { toggleOptions() }.accessibilityIdentifier("themeCollapse")
+                    } else {
+                        Text(draft.name).font(.title2.bold()).lineLimit(1)
+                        Spacer(minLength: 0)
+                        if previous != nil && draft == theme {
+                            Button("撤销导入") { undoImport() }.accessibilityIdentifier("themeUndo")
+                        } else {
+                            Text(theme == draft ? "使用中" : "预览").foregroundStyle(.secondary).font(.subheadline)
+                        }
                     }
                 }
-                .padding()
-                .background(Color.surface, in: .rect(cornerRadius: 21))
-                Button("恢复默认") { draft = .standard }.accessibilityIdentifier("themeReset")
-                    .padding(.vertical, 8)
+                if editing {
+                    Picker("页面", selection: $page) {
+                        ForEach(Page.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                } else {
+                    RepositoryField(apply: importTheme, busy: $busy)
+                    if previous != nil && draft == theme {
+                        Text("已应用「\(theme.name)」").font(.subheadline.weight(.medium)).foregroundStyle(draft.accent)
+                            .accessibilityIdentifier("themeApplied")
+                    }
+                }
+                ThemeDisplay(page: editing ? page : .home).environment(\.pulseTheme, draft)
+                if editing {
+                    options
+                    files
+                } else {
+                    presets.disabled(busy)
+                    files.disabled(busy)
+                    Button(action: toggleOptions) {
+                        HStack {
+                            Text("自定义").font(.headline)
+                            Spacer()
+                            Image(systemName: "chevron.forward").font(.subheadline.bold()).foregroundStyle(.secondary)
+                        }
+                        .frame(minHeight: 44).padding(.horizontal, 10).contentShape(.rect)
+                    }
+                    .disabled(busy)
+                    .accessibilityIdentifier("themeCustomize")
+                }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 14)
             .frame(maxWidth: 620)
             .animation(reduced ? nil : .snappy(duration: 0.25), value: draft)
         }
+        .scrollDismissesKeyboard(.interactively)
         .frame(maxWidth: .infinity)
         .background(Color.page)
         .task { await reloadFiles() }
@@ -184,16 +188,17 @@ struct ThemeEditor: View {
         .toolbar {
             if modal {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消", systemImage: "xmark", role: .cancel) { dismiss() }
+                    Button("关闭", systemImage: "xmark", role: .cancel) { dismiss() }
                 }
             }
             ToolbarItem(placement: .confirmationAction) {
-                Button("应用") {
+                Button(draft == theme ? "完成" : "应用") {
                     do {
-                        stored = try draft.document()
+                        if draft != theme { try activate(draft) }
                         dismiss()
                     } catch { problem = error.localizedDescription }
                 }
+                .disabled(busy)
                 .accessibilityIdentifier("themeApply")
             }
         }
@@ -215,11 +220,103 @@ struct ThemeEditor: View {
         } message: { Text(problem ?? "") }
     }
 
+    private func toggleOptions() {
+        withAnimation(reduced ? nil : .smooth(duration: 0.24)) { editing.toggle() }
+    }
+
+    @ViewBuilder private var files: some View {
+        HStack {
+            if !recent.isEmpty {
+                Menu("我的主题") {
+                    ForEach(recent, id: \.name) { item in
+                        Button(item.name) { draft = item }
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                Divider().frame(height: 22)
+            }
+            imports.frame(maxWidth: .infinity)
+            Divider().frame(height: 22)
+            Menu("导出主题") {
+                Button("存入 Pulse 文件夹", systemImage: "folder.badge.plus") { save() }
+                    .accessibilityIdentifier("themeSaveHere")
+                Button("选择位置…", systemImage: "square.and.arrow.up") { exporting = true }
+                    .accessibilityIdentifier("themeSaveAs")
+            }.frame(maxWidth: .infinity)
+                .accessibilityIdentifier("themeExport")
+        }
+        .font(.body.weight(.medium))
+        .padding(.vertical, 13)
+        .background(Color.surface, in: .capsule)
+        if let saved {
+            ShareLink(item: saved) { Label(saved.lastPathComponent, systemImage: "square.and.arrow.up") }
+                .font(.subheadline).accessibilityIdentifier("themeShare")
+        }
+    }
+
+    private var options: some View {
+        VStack(spacing: 14) {
+            ThemeControls(design: $draft.design, page: page)
+            cards
+            VStack {
+                MaterialControls(design: $draft.design)
+                Divider()
+                accents
+                Divider()
+                Toggle("紧凑排列", isOn: $draft.compact).accessibilityIdentifier("themeCompact")
+                Divider()
+                HStack(spacing: 14) {
+                    Text("圆角")
+                    Slider(value: Binding(get: { Double(draft.radius) }, set: { draft.radius = Int($0) }),
+                           in: 12...30, step: 1)
+                        .accessibilityLabel("圆角")
+                    Text("\(draft.radius)").monospacedDigit().foregroundStyle(.secondary)
+                }
+            }
+            .padding()
+            .background(Color.surface, in: .rect(cornerRadius: 21))
+            Button("恢复默认") { draft = .standard }.accessibilityIdentifier("themeReset").padding(.vertical, 8)
+        }
+        .font(.body)
+    }
+
+    private var recent: [PulseTheme] {
+        let files = (try? JSONDecoder().decode([Data].self, from: recentData)) ?? []
+        return files.compactMap { try? PulseTheme.read($0) }
+    }
+
+    private func activate(_ selected: PulseTheme) throws {
+        let document = try selected.document()
+        if !PulseTheme.presets.contains(selected) {
+            let next = [selected] + recent.filter { $0.name != selected.name }.prefix(7)
+            recentData = try JSONEncoder().encode(next.map { try $0.document() })
+        }
+        stored = document
+    }
+
+    private func importTheme(_ selected: PulseTheme) throws {
+        let original = theme
+        try activate(selected)
+        draft = selected
+        previous = original
+        editing = false
+        page = .home
+    }
+
+    private func undoImport() {
+        guard let previous else { return }
+        do {
+            try activate(previous)
+            draft = previous
+            self.previous = nil
+        } catch { problem = error.localizedDescription }
+    }
+
     @ViewBuilder private var imports: some View {
         if documents.isEmpty {
-            Button("导入主题") { importing = true }.accessibilityIdentifier("themeImport")
+            Button("本地文件") { importing = true }.accessibilityIdentifier("themeImport")
         } else {
-            Menu("导入主题") {
+            Menu("本地文件") {
                 Button("浏览文件…", systemImage: "folder") { importing = true }
                     .accessibilityIdentifier("themeBrowse")
                 Section("我的 iPhone · Pulse") {
@@ -293,14 +390,14 @@ struct ThemeEditor: View {
     }
 
     private var presets: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 8) {
             ForEach(PulseTheme.presets, id: \.name) { item in
                 Button { draft = item } label: {
                     VStack(spacing: 8) {
                         Circle().fill(item.accent.gradient).frame(width: 32, height: 32)
-                        Text(item.name).font(.subheadline.weight(.medium))
+                        Text(item.name).font(.subheadline.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8)
                     }
-                    .padding(.vertical, 11)
+                    .padding(.vertical, 10)
                     .frame(maxWidth: .infinity)
                     .background(Color.surface, in: .rect(cornerRadius: 19))
                     .overlay {

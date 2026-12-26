@@ -87,6 +87,16 @@ private struct ReadingSurface: View {
         let shape = RoundedRectangle(cornerRadius: radius + CGFloat(theme.radius - 22), style: .continuous)
         shape.fill(Color.surface)
             .overlay {
+                switch theme.design.surface {
+                case .tinted:
+                    shape.fill(LinearGradient(colors: [theme.accent.opacity(dark ? 0.15 : 0.075), .clear],
+                                               startPoint: .topLeading, endPoint: .bottomTrailing))
+                case .outline:
+                    shape.strokeBorder(theme.accent.opacity(dark ? 0.52 : 0.32), lineWidth: 1)
+                case .plain: EmptyView()
+                }
+            }
+            .overlay {
                 shape.strokeBorder(LinearGradient(colors: [
                     .white.opacity(dark ? rim + 0.06 : 0.8),
                     .primary.opacity(rim * 0.4),

@@ -16,7 +16,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.*
 import kotlin.math.*
 
-private fun heat(number: Double): Color {
+internal fun heat(number: Double): Color {
     val stops =
         listOf(
             Color(0xFF29CE81),
@@ -42,6 +42,7 @@ internal fun ComparisonRows(
 ) {
     val p = ink
     val resource = section == "resources"
+    val style = LocalLayout.current.style.comparison
     val tariff = section == "plans" && "used" in columns
     val network = section == "network"
     val stacked = LocalDensity.current.fontScale > 1.18f
@@ -186,7 +187,7 @@ internal fun ComparisonRows(
                         val tint = if (field == "up") p.indigo else p.accent
                         val shade =
                             when {
-                                resource && value != null ->
+                                resource && value != null && style == "heat" ->
                                     heat(value).copy(if (p.dark) .31f else .25f)
                                 share != null ->
                                     tint.copy(.045f + min(100.0, share).toFloat() * .0026f)
@@ -215,7 +216,11 @@ internal fun ComparisonRows(
                                 maxLines = 2,
                                 align = if (resource) TextAlign.Center else TextAlign.End,
                             )
-                            if (share != null) Label(percent(share, 1), 12, p.text.copy(.68f))
+                            if (resource && style == "bars") {
+                                Spacer(Modifier.height(3.dp))
+                                Meter(value)
+                            } else if (share != null)
+                                Label(percent(share, 1), 12, p.text.copy(.68f))
                             else if (
                                 !resource &&
                                     !network &&

@@ -159,6 +159,13 @@ struct HomePlans: View {
 }
 
 struct Meter: View {
+    static let stops: [Gradient.Stop] = [
+        .init(color: Color(red: 0.02, green: 0.56, blue: 0.31), location: 0),
+        .init(color: .green, location: 0.35),
+        .init(color: Color(red: 0.91, green: 0.73, blue: 0.11), location: 0.65),
+        .init(color: .orange, location: 0.80),
+        .init(color: .red, location: 0.95)
+    ]
     let percent: Double
     var height: CGFloat = 6
     @Environment(\.accessibilityReduceMotion) private var reduced
@@ -184,13 +191,7 @@ struct Meter: View {
         let fraction = min(100, max(0, percent)) / 100
         ZStack(alignment: .leading) {
             Capsule().fill(Color.secondary.opacity(0.14))
-            Fill(fraction: fraction).fill(LinearGradient(stops: [
-                .init(color: Color(red: 0.02, green: 0.56, blue: 0.31), location: 0),
-                .init(color: .green, location: 0.35),
-                .init(color: Color(red: 0.91, green: 0.73, blue: 0.11), location: 0.65),
-                .init(color: .orange, location: 0.80),
-                .init(color: .red, location: 0.95)
-            ], startPoint: .leading, endPoint: .trailing))
+            Fill(fraction: fraction).fill(LinearGradient(stops: Self.stops, startPoint: .leading, endPoint: .trailing))
             .animation(reduced ? nil : .smooth(duration: 0.32), value: fraction)
         }
         .frame(height: height)

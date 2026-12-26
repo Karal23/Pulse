@@ -24,7 +24,7 @@ struct ScopedServerName: View {
 }
 
 struct ServerLink: View {
-    enum Style: Equatable { case home(Namespace.ID), compact, complete }
+    enum Style: Equatable { case home(Namespace.ID, grid: Bool), compact, complete }
 
     let server: Server
     let online: Bool
@@ -37,6 +37,10 @@ struct ServerLink: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     private var pinned: Bool { monitor.pins.contains(server.id) }
+    private var paired: Bool {
+        if case .home(_, true) = style { return true }
+        return false
+    }
 
     var body: some View {
         Group {
@@ -53,7 +57,7 @@ struct ServerLink: View {
         }
         .navigationLinkIndicatorVisibility(.hidden)
         .accessibilityIdentifier("server-" + server.id)
-        .swipeActions(edge: .leading) { pinButton }
+        .swipeActions(edge: .leading) { if !paired { pinButton } }
         .accessibilityAction(named: pinned ? "取消置顶" : "置顶") { monitor.togglePin(server.id) }
     }
 
@@ -61,16 +65,24 @@ struct ServerLink: View {
         let content = ServerRow(server: server, online: online, pinned: pinned,
                                 dashboard: dashboard, style: style, rise: rise, date: day)
             .equatable()
-        if case .home(let cards) = style {
-            NavigationLink(value: HomeRoute.server(server.id, zoom: !reduced)) {
-                content.padding(.horizontal, 16)
-                    .readingSurface(radius: 23)
-                    .contentShape(.rect(cornerRadius: 23))
-            }
-                .buttonStyle(ReadingPress())
-                .matchedTransitionSource(id: server.id, in: cards) { source in
-                    source.background(Color.surface).clipShape(.rect(cornerRadius: 22))
+        if case .home(let cards, let grid) = style {
+            let tile = content.padding(.horizontal, grid ? 12 : 16)
+                .frame(maxWidth: .infinity, maxHeight: grid ? .infinity : nil, alignment: .topLeading)
+                .readingSurface(radius: 23)
+                .contentShape(.rect(cornerRadius: 23))
+            let route = HomeRoute.server(server.id, zoom: !reduced)
+            Group {
+                if grid {
+                    // Two NavigationLinks in the same List cell both handle a row activation.
+                    Button { path.append(route) } label: { tile }
+                } else {
+                    NavigationLink(value: route) { tile }
                 }
+            }
+            .buttonStyle(ReadingPress())
+            .matchedTransitionSource(id: server.id, in: cards) { source in
+                source.background(Color.surface).clipShape(.rect(cornerRadius: 22))
+            }
         } else {
             NavigationLink(value: server.id) {
                 content.comparisonReading(server.id, reduced: reduced)
@@ -94,7 +106,6 @@ private struct ServerRow: View, Equatable {
     let style: ServerLink.Style
     let rise: LineSurvey.Line?
     let date: Date
-    @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.pulseTheme) private var theme
@@ -116,7 +127,13 @@ private struct ServerRow: View, Equatable {
         Group {
             switch style {
             case .compact: comparison
-            case .home: expanded(showLines: false)
+            case .home(_, let grid):
+                if grid || theme.design.gauge != .meter || theme.design.metrics != [.cpu, .memory, .disk] ||
+                    theme.design.rows != [.speed, .plan] {
+                    configured(grid: grid)
+                } else {
+                    expanded(showLines: false)
+                }
             case .complete: expanded(showLines: true)
             }
         }
@@ -124,6 +141,36 @@ private struct ServerRow: View, Equatable {
         .accessibilityLabel([server.name, pinned ? "置顶" : "", online ? "在线" : "离线",
                              flagged || rise != nil ? "需关注" : "", server.subtitle].filter { !$0.isEmpty }.joined(separator: "，"))
         .accessibilityValue(spokenValue)
+    }
+
+    private func configured(grid: Bool) -> some View {
+        VStack(alignment: .leading, spacing: theme.compact ? 9 : 12) {
+            if grid {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 5) {
+                        let warning = flagged || rise != nil
+                        Image(systemName: !online ? "minus.circle.fill" : warning ? "exclamationmark.triangle.fill" : "circle.fill")
+                            .font(.system(size: online && !warning ? 9 : 13, weight: .semibold))
+                            .frame(width: 14, height: 15)
+                            .foregroundStyle(!online ? Color.alertRed : warning ? Color.amber : Color.ocean)
+                        name
+                    }
+                    if !server.subtitle.isEmpty { subtitle.padding(.leading, 19) }
+                }
+            } else {
+                header
+                if typeSize.isAccessibilitySize { subtitle }
+            }
+            if online {
+                CardInstruments(server: server, date: date, grid: grid)
+            } else {
+                offline
+                if theme.design.rows.contains(.plan) && (server.plan.limit != nil || server.plan.expiry != nil) {
+                    plan
+                }
+            }
+        }
+        .padding(.vertical, grid ? 13 : theme.compact ? 8 : 12)
     }
 
     private func expanded(showLines: Bool) -> some View {
@@ -193,16 +240,7 @@ private struct ServerRow: View, Equatable {
             if online {
                 ForEach(Metric.resources, id: \.self) { metric in
                     let number = server.metrics.value(metric)
-                    LiveNumber(Format.percent(number))
-                        .font(.system(.subheadline, design: .rounded, weight: metric.needsAttention(number) ? .bold : .medium))
-                        .lineLimit(1).minimumScaleFactor(0.78)
-                        .frame(width: 56, height: 34)
-                        .background {
-                            if let number {
-                                RoundedRectangle(cornerRadius: 8)
-                                    .fill(heat(number).opacity(scheme == .dark ? 0.28 : 0.19 + min(100, number) * 0.001))
-                            }
-                        }
+                    ComparisonReading(value: number).frame(width: 56)
                 }
             } else {
                 Text("离线").font(.subheadline.bold()).foregroundStyle(Color.alertRed)
@@ -211,11 +249,6 @@ private struct ServerRow: View, Equatable {
         }
         .frame(minHeight: 46)
         .contentShape(.rect)
-    }
-
-    private func heat(_ value: Double) -> Color {
-        let hue = (1 - min(1, value / 95)) * 0.42
-        return Color(hue: hue, saturation: 0.9, brightness: scheme == .dark ? 1 : 0.8)
     }
 
     private var delay: String? {
@@ -371,6 +404,11 @@ private struct ServerRow: View, Equatable {
         if online {
             let metrics = Metric.resources + [.download, .upload] + probes.flatMap { [Metric.ping($0), .loss($0)] }
             items = metrics.map { $0.title(in: dashboard, for: server) + " " + Format.metric($0, server.metrics.value($0)) }
+            if case .home = style {
+                for column in theme.design.metrics where ![.cpu, .memory, .disk].contains(column) {
+                    items.append(column.fullTitle + " " + Format.percent(column.value(server)))
+                }
+            }
             if let delay { items.append(delay) }
         } else {
             items.append(offlineTime)

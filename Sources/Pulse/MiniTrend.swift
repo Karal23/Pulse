@@ -13,12 +13,13 @@ struct MiniTrend: View {
     var grid = false
     var markLatest = true
     var flipped = false
+    @Environment(\.pulseTheme) private var theme
 
     var body: some View {
         if let first = trend.points.first, let last = trend.points.last {
             let axes = TrendGeometry(time: timeRange ?? first.date...last.date,
                                  bounds: scale ?? 0...max(1, trend.peak?.value ?? 1), flipped: flipped)
-            MiniTrace(points: trend.points, color: color, axes: axes, grid: grid)
+            MiniTrace(points: trend.points, color: color, axes: axes, grid: grid, style: theme.design.history)
                 .equatable()
                 .overlay {
                     Canvas { context, size in
@@ -65,7 +66,7 @@ struct TrendGeometry: Equatable {
 
     func y(_ value: Double, in size: CGSize) -> CGFloat {
         let range = max(0.001, bounds.upperBound - bounds.lowerBound)
-        let fraction = (value - bounds.lowerBound) / range
+        let fraction = min(1, max(0, (value - bounds.lowerBound) / range))
         return bottom(size) + (flipped ? 1 : -1) * fraction * (size.height - 8)
     }
 
@@ -74,7 +75,7 @@ struct TrendGeometry: Equatable {
     }
 
     // Share the exact geometry and gaps between compact and expanded charts.
-    func paths(for points: [Trend.Point], in size: CGSize) -> (line: Path, fill: Path, dots: Path) {
+    func paths(for points: [Trend.Point], in size: CGSize, style: PulseTheme.Design.History) -> (line: Path, fill: Path, dots: Path) {
         var line = Path(), fill = Path(), dots = Path()
         let base = bottom(size)
         for i in points.indices {
@@ -90,6 +91,11 @@ struct TrendGeometry: Equatable {
                 line.move(to: position)
                 fill.move(to: CGPoint(x: position.x, y: base))
             } else {
+                if style == .step {
+                    let corner = CGPoint(x: position.x, y: y(points[i - 1].value, in: size))
+                    line.addLine(to: corner)
+                    fill.addLine(to: corner)
+                }
                 line.addLine(to: position)
             }
             fill.addLine(to: position)
@@ -107,11 +113,12 @@ private struct MiniTrace: View, Equatable {
     let color: Color
     let axes: TrendGeometry
     let grid: Bool
+    let style: PulseTheme.Design.History
 
     var body: some View {
         // Canvas supplies the interpolated size while the scale inset changes.
         Canvas { context, size in
-            let paths = axes.paths(for: points, in: size)
+            let paths = axes.paths(for: points, in: size, style: style)
             if grid {
                 var ticks = Path()
                 for i in 1...3 {
@@ -124,7 +131,7 @@ private struct MiniTrace: View, Equatable {
             }
             let bottom = axes.bottom(size)
             context.fill(paths.fill, with: .linearGradient(
-                Gradient(colors: [color.opacity(0.34), color.opacity(0.035)]),
+                Gradient(colors: [color.opacity(style == .area ? 0.43 : 0.34), color.opacity(0.035)]),
                 startPoint: CGPoint(x: 0, y: size.height - bottom), endPoint: CGPoint(x: 0, y: bottom)
             ))
             context.stroke(paths.line, with: .color(color),

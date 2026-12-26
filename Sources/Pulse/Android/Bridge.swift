@@ -38,15 +38,33 @@ typealias Object = [String: Any]
     private var watchers = [URL: Task<Void, Never>]()
     private var feeds = [URL: (Monitor.Feed, Task<Void, Never>)]()
     private let manager = AndroidManager()
+    private var themeRequest: (id: String, task: Task<ThemeRepository.Result, Error>)?
 
     func run(_ input: Data) async -> Data {
         var response: Object
         do {
             guard let request = try JSONSerialization.jsonObject(with: input) as? [String: String],
                   let operation = request["op"] else { throw PanelError.invalidData }
-            if operation == "theme" {
+            if operation == "cancelTheme" {
+                if let themeRequest, themeRequest.id == request["requestID"] { themeRequest.task.cancel() }
+                return Data("{}".utf8)
+            }
+            if operation == "theme" || operation == "themeRepository" {
                 // Theme requests never read or change the current session or its vault.
                 do {
+                    if operation == "themeRepository" {
+                        let id = request["requestID"] ?? UUID().uuidString
+                        themeRequest?.task.cancel()
+                        let task = Task {
+                            try await ThemeRepository.download(request["address"] ?? "", choice: request["choice"])
+                        }
+                        themeRequest = (id, task)
+                        defer { if themeRequest?.id == id { themeRequest = nil } }
+                        switch try await task.value {
+                        case .theme(let theme): return try theme.document()
+                        case .choices(let names): return try JSONSerialization.data(withJSONObject: ["choices": names])
+                        }
+                    }
                     let theme = try PulseTheme.read(Data((request["document"] ?? "").utf8))
                     return try theme.document()
                 } catch {

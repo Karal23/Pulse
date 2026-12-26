@@ -15,6 +15,7 @@ struct HistoryCard: View {
     let jump: (Date) -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.verticalSizeClass) private var heightClass
+    @Environment(\.pulseTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     private var wide: Bool { heightClass == .compact && typeSize < .xxLarge }
@@ -91,7 +92,7 @@ struct HistoryCard: View {
         let scale = TrendScale(metric: metric, peak: trend.peak?.value ?? 0)
         let axes = TrendGeometry(time: window.domain, bounds: 0...scale.maximum, flipped: false)
         return HistoryPlot(period: period, metric: metric, trend: trend, scale: scale,
-                           axes: axes, scaleWidth: scaleWidth, latestDate: window.latestDate)
+                           axes: axes, scaleWidth: scaleWidth, latestDate: window.latestDate, style: theme.design.history)
             .equatable()
             .overlay {
                 GeometryReader { geometry in
@@ -138,6 +139,7 @@ private struct HistoryPlot: View, Equatable {
     let axes: TrendGeometry
     let scaleWidth: CGFloat
     let latestDate: Date?
+    let style: PulseTheme.Design.History
 
     private struct Reading {
         let point: Trend.Point
@@ -173,8 +175,8 @@ private struct HistoryPlot: View, Equatable {
                     .position(x: x, y: size.height + 11)
             }
             // Retained paths stay in the outgoing view until its transition ends.
-            let paths = axes.paths(for: trend.points, in: size)
-            paths.fill.fill(LinearGradient(colors: [color.opacity(0.28), color.opacity(0.02)],
+            let paths = axes.paths(for: trend.points, in: size, style: style)
+            paths.fill.fill(LinearGradient(colors: [color.opacity(style == .area ? 0.42 : 0.28), color.opacity(0.02)],
                                           startPoint: .top, endPoint: .bottom))
             paths.line.stroke(color, style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
             paths.dots.fill(color)

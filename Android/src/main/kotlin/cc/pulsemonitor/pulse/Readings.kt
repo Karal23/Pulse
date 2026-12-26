@@ -166,6 +166,15 @@ internal fun ValueLabel(
     }
 }
 
+internal val loadStops =
+    arrayOf(
+        0f to Color(0xFF029758),
+        .36f to Color(0xFF20BF57),
+        .62f to Color(0xFFBACA28),
+        .82f to Color(0xFFFFAC1A),
+        1f to Color(0xFFFF3B30),
+    )
+
 @Composable
 internal fun Meter(value: Double?, height: Int = 4) {
     val target = ((value ?: 0.0) / 100.0).toFloat().coerceIn(0f, 1f)
@@ -176,13 +185,7 @@ internal fun Meter(value: Double?, height: Int = 4) {
         drawRoundRect(p.text.copy(.075f), cornerRadius = corner)
         if (amount > 0)
             drawRoundRect(
-                Brush.horizontalGradient(
-                    0f to Color(0xFF029758),
-                    .36f to Color(0xFF20BF57),
-                    .62f to Color(0xFFBACA28),
-                    .82f to Color(0xFFFFAC1A),
-                    1f to Color(0xFFFF3B30),
-                ),
+                Brush.horizontalGradient(*loadStops),
                 size = Size(size.width * amount, size.height),
                 cornerRadius = corner,
             )

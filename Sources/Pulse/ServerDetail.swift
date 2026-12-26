@@ -492,11 +492,16 @@ private struct MachineSnapshot: View {
                     Spacer(minLength: 1)
                     disclosure(item)
                 }
-                number(item, value: value, font: .title3)
-                if let value = active.value(item) {
-                    Meter(percent: value, height: 5)
+                if theme.design.gauge == .ring && !stacked {
+                    ReadingRing(value: active.value(item), digits: 1).frame(maxWidth: .infinity)
                         .transaction { if cursor != nil { $0.disablesAnimations = true } }
-                } else { Capsule().fill(.quaternary).frame(height: 5) }
+                } else {
+                    number(item, value: value, font: .title3)
+                    if theme.design.gauge != .value {
+                        Meter(percent: active.value(item) ?? 0, height: 5)
+                            .transaction { if cursor != nil { $0.disablesAnimations = true } }
+                    }
+                }
                 Text(detail ?? "—").font(.caption).monospacedDigit().foregroundStyle(.secondary)
                     .lineLimit(stacked ? nil : 1).minimumScaleFactor(0.72)
             }

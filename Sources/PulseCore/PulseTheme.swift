@@ -13,7 +13,13 @@ package struct PulseTheme: Codable, Equatable, Sendable {
         name: "暮光", light: "#6942C5", dark: "#BFA3FF", radius: 29,
         home: ["status", "totals"], comparison: ["network", "resources", "plans"],
         detail: ["resources", "plan", "lines", "machine"])
-    package static let presets = [standard, lagoon, twilight]
+    package static let orbit: Self = {
+        var theme = PulseTheme(name: "星轨", light: "#3744B9", dark: "#ABB5FF", radius: 20, compact: true)
+        theme.design = Design(layout: .grid, gauge: .ring, comparison: .bars, history: .area,
+                              surface: .tinted, backdrop: .aurora)
+        return theme
+    }()
+    package static let presets = [standard, lagoon, twilight, orbit]
     package static let accents: [(name: String, light: String, dark: String)] = [
         ("海蓝", standard.light, standard.dark), ("青绿", lagoon.light, lagoon.dark),
         ("鸢尾", twilight.light, twilight.dark), ("莓红", "#B02461", "#FF91B6"),
@@ -29,6 +35,39 @@ package struct PulseTheme: Codable, Equatable, Sendable {
     package var home = ["status", "totals", "plans"]
     package var comparison = ["resources", "plans", "network"]
     package var detail = ["resources", "lines", "plan", "machine"]
+
+    // Leave v1 themes in their original format unless an extended option is used.
+    // The same encoder is used for files, saved settings and the Android bridge.
+    private var style: Design?
+    package var design: Design {
+        get { style ?? Design() }
+        set {
+            style = newValue == Design() ? nil : newValue
+            version = style == nil ? 1 : 2
+        }
+    }
+
+    package struct Design: Codable, Equatable, Sendable {
+        package enum Layout: String, Codable, Sendable { case list, grid }
+        package enum Gauge: String, Codable, Sendable { case meter, ring, value }
+        package enum Column: String, Codable, CaseIterable, Sendable {
+            case cpu, memory, disk, swap, quota, utilization
+        }
+        package enum Row: String, Codable, CaseIterable, Sendable { case speed, lines, plan }
+        package enum Comparison: String, Codable, Sendable { case heat, bars, numbers }
+        package enum History: String, Codable, Sendable { case line, area, step }
+        package enum Surface: String, Codable, Sendable { case plain, tinted, outline }
+        package enum Backdrop: String, Codable, Sendable { case glow, flat, aurora }
+
+        package var layout = Layout.list
+        package var gauge = Gauge.meter
+        package var metrics: [Column] = [.cpu, .memory, .disk]
+        package var rows: [Row] = [.speed, .plan]
+        package var comparison = Comparison.heat
+        package var history = History.line
+        package var surface = Surface.plain
+        package var backdrop = Backdrop.glow
+    }
 
     package enum Issue: LocalizedError, Equatable {
         case size, format, version, layout, appearance
@@ -50,11 +89,19 @@ package struct PulseTheme: Codable, Equatable, Sendable {
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw Issue.format
         }
-        guard object["version"] as? Int == 1 else { throw Issue.version }
-        guard Set(object.keys) == ["version", "name", "light", "dark", "radius", "compact",
-                                   "home", "comparison", "detail"],
-              let theme = try? JSONDecoder().decode(Self.self, from: data) else { throw Issue.format }
+        guard let version = object["version"] as? Int, [1, 2].contains(version) else { throw Issue.version }
+        var keys: Set<String> = ["version", "name", "light", "dark", "radius", "compact",
+                                 "home", "comparison", "detail"]
+        if version == 2 {
+            keys.insert("style")
+            guard let style = object["style"] as? [String: Any],
+                  Set(style.keys) == ["layout", "gauge", "metrics", "rows", "comparison",
+                                      "history", "surface", "backdrop"] else { throw Issue.format }
+        }
+        guard Set(object.keys) == keys,
+              var theme = try? JSONDecoder().decode(Self.self, from: data) else { throw Issue.format }
         try theme.validate()
+        if let design = theme.style { theme.design = design }
         return theme
     }
 
@@ -99,7 +146,9 @@ package struct PulseTheme: Codable, Equatable, Sendable {
               1.05 / (day + 0.05) >= 4.5, (night + 0.05) / 0.062 >= 4.5 else {
             throw Issue.appearance
         }
-        guard home.contains("status"), Set(home).count == home.count, Set(home).isSubset(of: Self.standard.home),
+        guard (1...3).contains(design.metrics.count), Set(design.metrics).count == design.metrics.count,
+              Set(design.rows).count == design.rows.count,
+              home.contains("status"), Set(home).count == home.count, Set(home).isSubset(of: Self.standard.home),
               comparison.sorted() == Self.standard.comparison.sorted(),
               detail.sorted() == Self.standard.detail.sorted() else { throw Issue.layout }
     }

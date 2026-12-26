@@ -17,6 +17,7 @@ struct HomeView: View {
     @State private var search = ""
     @State private var searching = false
     @State private var priorities: [String: Int]?
+    @State private var fitsColumns = true
 
     private var results: [Server] {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -31,6 +32,7 @@ struct HomeView: View {
 
     var body: some View {
         let servers = results
+        let grid = theme.design.layout == .grid && type < .xLarge && fitsColumns
         let rises = Dictionary(survey.elevated.map { ($0.server.id, $0) }, uniquingKeysWith: { first, _ in first })
         return List {
             if monitor.problem != nil {
@@ -55,27 +57,28 @@ struct HomeView: View {
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
             }
-            ForEach(servers) { server in
-                ServerLink(server: server, online: server.isOnline(at: cluster.date), day: cluster.billingDay, dashboard: dashboard,
-                           style: .home(cards), rise: rises[server.id], path: $path)
-                    .listRowInsets(.horizontal, 16)
-                    .listRowInsets(.vertical, theme.compact ? 3 : 5)
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
+            ForEach(servers.enumerated().filter { !grid || $0.offset.isMultiple(of: 2) }, id: \.element.id) { i, server in
+                HStack(alignment: .top, spacing: 10) {
+                    card(server, grid: grid, rise: rises[server.id])
+                    if grid {
+                        if servers.indices.contains(i + 1) {
+                            let other = servers[i + 1]
+                            card(other, grid: true, rise: rises[other.id])
+                        } else {
+                            Color.clear.frame(maxWidth: .infinity)
+                        }
+                    }
+                }
+                .listRowInsets(.horizontal, 16)
+                .listRowInsets(.vertical, theme.compact ? 3 : 5)
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
             }
         }
+        .onGeometryChange(for: Bool.self) { $0.size.width >= 360 } action: { fitsColumns = $0 }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .background {
-            LinearGradient(colors: [theme.accent.opacity(0.12), theme.accent.opacity(0.035), .clear],
-                           startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.48))
-                .background(alignment: .topLeading) {
-                    RadialGradient(colors: [.ocean.opacity(0.16), .clear], center: .topLeading,
-                                   startRadius: 0, endRadius: 350)
-                }
-                .background(Color.page)
-                .ignoresSafeArea()
-        }
+        .background { ReadingBackdrop().ignoresSafeArea() }
         .background {
             if searching {
                 Color.clear.searchable(text: $search, isPresented: $searching, prompt: "搜索服务器、地区或分组")
@@ -98,6 +101,12 @@ struct HomeView: View {
             await monitor.refresh()
             captureOrder()
         }
+    }
+
+    private func card(_ server: Server, grid: Bool, rise: LineSurvey.Line?) -> some View {
+        ServerLink(server: server, online: server.isOnline(at: cluster.date), day: cluster.billingDay, dashboard: dashboard,
+                   style: .home(cards, grid: grid), rise: rise, path: $path)
+            .frame(maxWidth: .infinity)
     }
 
     private func shortcuts(count: Int) -> some View {

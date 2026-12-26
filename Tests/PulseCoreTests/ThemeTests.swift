@@ -8,6 +8,8 @@ import Testing
             .deletingLastPathComponent()
         let document = try Data(contentsOf: root.appendingPathComponent("Themes/Lagoon.pulsetheme"))
         #expect(try PulseTheme.read(document) == .lagoon)
+        let orbit = try Data(contentsOf: root.appendingPathComponent("Themes/Orbit.pulsetheme"))
+        #expect(try PulseTheme.read(orbit) == .orbit)
         for preset in PulseTheme.presets {
             #expect(try PulseTheme.read(preset.document()) == preset)
         }
@@ -17,6 +19,46 @@ import Testing
             theme.dark = pair.dark
             #expect(try PulseTheme.read(theme.document()) == theme)
         }
+    }
+
+    @Test func extendedStyleRoundTrip() throws {
+        var theme = PulseTheme.lagoon
+        #expect(theme.version == 1)
+        theme.design.metrics = [.quota, .swap, .utilization]
+        theme.design.rows = [.lines]
+        theme.design.history = .step
+        theme.design.gauge = .value
+        theme.design.surface = .outline
+        theme.design.backdrop = .flat
+        theme.design.comparison = .numbers
+        #expect(theme.version == 2)
+        #expect(try PulseTheme.read(theme.document()) == theme)
+        theme.design.rows = []
+        #expect(try PulseTheme.read(theme.document()) == theme)
+        theme.design = .init()
+        #expect(try theme.document() == PulseTheme.lagoon.document())
+    }
+
+    @Test func strictDesignSchema() throws {
+        let document = try PulseTheme.orbit.document()
+        var root = try #require(JSONSerialization.jsonObject(with: document) as? [String: Any])
+        let style = try #require(root["style"] as? [String: Any])
+        for (key, change, error): (String, Any, PulseTheme.Issue) in [
+            ("metrics", [], .layout), ("metrics", ["cpu", "cpu"], .layout),
+            ("metrics", ["cpu", "disk", "memory", "swap"], .layout), ("metrics", ["latency"], .format),
+            ("rows", ["lines", "plan", "lines"], .layout), ("rows", ["identity"], .format),
+            ("gauge", "html", .format), ("surface", 2, .format), ("layout", "web", .format),
+            ("history", "unrecognized", .format), ("backdrop", "remote", .format), ("url", "file", .format)
+        ] {
+            root["style"] = style.merging([key: change]) { _, updated in updated }
+            let data = try JSONSerialization.data(withJSONObject: root)
+            #expect(throws: error) { try PulseTheme.read(data) }
+        }
+        root.removeValue(forKey: "style")
+        #expect(throws: PulseTheme.Issue.format) { try PulseTheme.read(JSONSerialization.data(withJSONObject: root)) }
+        root["style"] = style
+        root["version"] = 1
+        #expect(throws: PulseTheme.Issue.format) { try PulseTheme.read(JSONSerialization.data(withJSONObject: root)) }
     }
 
     @Test func filesRoundTrip() throws {

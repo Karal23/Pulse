@@ -38,12 +38,13 @@ struct SharedPlot: View {
     var focused: Int?
     var showsLoss = false
     @Environment(\.accessibilityDifferentiateWithoutColor) private var shapes
+    @Environment(\.pulseTheme) private var theme
 
     var body: some View {
         let scale = SharedScale(domain: domain, minimum: minimum, maximum: maximum,
                                 lossRows: showsLoss ? series.count : 0)
         // Keep the paths and loss strips independent of the moving cursor.
-        SharedTraces(series: series, scale: scale, focused: focused, shapes: shapes)
+        SharedTraces(series: series, scale: scale, focused: focused, shapes: shapes, style: theme.design.history)
             .equatable()
             .overlay {
                 Canvas { context, size in
@@ -97,6 +98,7 @@ private struct SharedTraces: View, Equatable {
     let scale: SharedScale
     let focused: Int?
     let shapes: Bool
+    let style: PulseTheme.Design.History
 
     var body: some View {
         Canvas { context, size in
@@ -122,23 +124,18 @@ private struct SharedTraces: View, Equatable {
                 let dim = focused != nil && focused != trace.index
                 let color = TraceKey.color(trace.index).opacity(dim ? 0.24 : 1)
                 if let points = trace.values?.points {
-                    var path = Path()
-                    for (i, point) in points.enumerated() {
-                        let pos = scale.position(point, in: size)
-                        if i == 0 || points[i - 1].segment != point.segment {
-                            path.move(to: pos)
-                            if i + 1 == points.count || points[i + 1].segment != point.segment {
-                                context.fill(Path(ellipseIn: CGRect(x: pos.x - 1.8, y: pos.y - 1.8, width: 3.6, height: 3.6)),
-                                             with: .color(color))
-                            }
-                        } else {
-                            path.addLine(to: pos)
-                        }
+                    let axes = TrendGeometry(time: scale.domain, bounds: scale.minimum...scale.maximum, flipped: false)
+                    let paths = axes.paths(for: points, in: CGSize(width: size.width, height: height), style: style)
+                    if style == .area {
+                        context.fill(paths.fill, with: .linearGradient(
+                            Gradient(colors: [color.opacity(0.29), color.opacity(0.015)]),
+                            startPoint: .zero, endPoint: CGPoint(x: 0, y: height)))
                     }
                     let dash: [CGFloat] = shapes ? [[], [6,3], [2,3], [7,3,2,3]][trace.index % 4] : []
                     let stroke = StrokeStyle(lineWidth: focused == trace.index ? 2.6 : 1.7,
                                              lineCap: .round, lineJoin: .round, dash: dash)
-                    context.stroke(path, with: .color(color), style: stroke)
+                    context.stroke(paths.line, with: .color(color), style: stroke)
+                    context.fill(paths.dots, with: .color(color))
                 }
                 if scale.lossRows > 0 {
                     let y = height + 6 + CGFloat(offset) * 10

@@ -143,13 +143,27 @@ internal fun Tile(
     radius: Int = 22,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val shape = RoundedCornerShape((radius + LocalLayout.current.radius - 22).coerceIn(10, 34).dp)
+    val layout = LocalLayout.current
+    val p = ink
+    val shape = RoundedCornerShape((radius + layout.radius - 22).coerceIn(10, 34).dp)
+    val surface =
+        when (layout.style.surface) {
+            "outline" -> Modifier.border(1.dp, p.accent.copy(if (p.dark) .52f else .32f), shape)
+            "tinted" ->
+                Modifier.background(
+                    Brush.linearGradient(
+                        listOf(p.accent.copy(if (p.dark) .15f else .075f), p.accent.copy(0f))
+                    )
+                )
+            else -> Modifier
+        }
     Column(
         modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(ink.card)
-            .then(if (ink.dark) Modifier.border(.65.dp, ink.stroke, shape) else Modifier),
+            .background(p.card)
+            .then(surface)
+            .then(if (p.dark) Modifier.border(.65.dp, p.stroke, shape) else Modifier),
         content = content,
     )
 }
@@ -178,8 +192,19 @@ internal fun PanelButton(
 @Composable
 internal fun PageBackground(welcome: Boolean = false) {
     val p = ink
+    val style = LocalLayout.current.style.backdrop
     Canvas(Modifier.fillMaxSize()) {
         drawRect(p.page)
+        if (!welcome && style == "flat") return@Canvas
+        if (!welcome && style == "aurora") {
+            fun wash(tint: Color, center: Offset, radius: Dp) {
+                drawRect(Brush.radialGradient(listOf(tint, tint.copy(0f)), center, radius.toPx()))
+            }
+            wash(p.accent.copy(.23f), Offset.Zero, 420.dp)
+            wash(Color(0xFF32ADE6).copy(.16f), Offset(size.width, size.height * .30f), 320.dp)
+            wash(p.purple.copy(.09f), Offset(0f, size.height), 320.dp)
+            return@Canvas
+        }
         val top = if (welcome) .075f else .125f
         drawRect(
             Brush.verticalGradient(
@@ -246,6 +271,12 @@ internal fun Symbol(
                     style = if (fill) Fill else stroke,
                 )
             when (name) {
+                "link" ->
+                    rotate(-45f, Offset(12f, 12f)) {
+                        rect(1, 8, 10, 8, r = 4f)
+                        rect(13, 8, 10, 8, r = 4f)
+                        line(8, 12, 16, 12)
+                    }
                 "appearance" -> {
                     ring(12, 12, 9.2f)
                     drawArc(color, 90f, 180f, true, Offset(3f, 3f), Size(18f, 18f))

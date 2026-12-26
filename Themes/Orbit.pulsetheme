@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "name": "星轨",
+  "light": "#3744B9",
+  "dark": "#ABB5FF",
+  "radius": 20,
+  "compact": true,
+  "home": ["status", "totals", "plans"],
+  "comparison": ["resources", "plans", "network"],
+  "detail": ["resources", "lines", "plan", "machine"],
+  "style": {
+    "layout": "grid",
+    "gauge": "ring",
+    "metrics": ["cpu", "memory", "disk"],
+    "rows": ["speed", "plan"],
+    "comparison": "bars",
+    "history": "area",
+    "surface": "tinted",
+    "backdrop": "aurora"
+  }
+}

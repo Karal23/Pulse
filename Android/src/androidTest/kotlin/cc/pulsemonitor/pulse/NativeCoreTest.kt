@@ -1,6 +1,7 @@
 package cc.pulsemonitor.pulse
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import kotlinx.coroutines.*
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -30,6 +31,41 @@ class NativeCoreTest {
         assertFalse(result.has("state"))
         assertFalse(result.has("vault"))
         assertFalse(edited.document().contains("private.test"))
+        val extended =
+            edited.copy(style = ThemeDesign(layout = "grid", gauge = "ring", history = "step"))
+        assertEquals(extended, ThemeLayout.read(extended.document()))
+        val reply = request("themeRepository", "address" to "github.test/lab/orbit")
+        assertFalse(reply.has("vault"))
+        assertFalse(reply.has("state"))
+        val imported = ThemeLayout(reply)
+        assertEquals("折光", imported.name)
+        assertEquals(listOf("cpu", "memory", "quota"), imported.style.metrics)
+        assertEquals(imported, ThemeLayout.read(imported.document()))
+        val entries = request("themeRepository", "address" to "github.test/lab/collection")
+        assertEquals(2, entries.labels("choices").size)
+        val pick =
+            request(
+                "themeRepository",
+                "address" to "github.test/lab/collection",
+                "choice" to "Themes/岛屿.pulsetheme",
+            )
+        assertEquals("青屿", ThemeLayout(pick).name)
+        assertTrue(
+            Bridge.execute("themeRepository", mapOf("address" to "github.test/lab/invalid"))
+                .has("error")
+        )
+    }
+
+    @Test
+    fun cancelThemeImport() = runBlocking {
+        val cancelled = async { Bridge.downloadTheme(mapOf("address" to "github.test/lab/slow")) }
+        delay(250)
+        withTimeout(3000) {
+            cancelled.cancelAndJoin()
+            assertTrue(cancelled.isCancelled)
+            val retry = Bridge.downloadTheme(mapOf("address" to "github.test/lab/orbit"))
+            assertEquals("折光", ThemeLayout(retry).name)
+        }
     }
 
     @Test
@@ -37,7 +73,10 @@ class NativeCoreTest {
         check(BuildConfig.DEBUG)
         val initial = request("restore")
         try {
-            assertEquals(3, initial.rows("presets").size)
+            assertEquals(
+                listOf("Pulse", "青屿", "暮光", "星轨"),
+                initial.rows("presets").map { it.str("name") },
+            )
             val fleet = connect("fleet.test")
             assertEquals(6, fleet.rows("servers").size)
             assertEquals(6, fleet.getInt("online"))

@@ -68,6 +68,7 @@ internal fun Spark(
     mirrored: Boolean = false,
 ) {
     val p = ink
+    val style = LocalLayout.current.style.history
     val count = traces.maxOfOrNull { it.size } ?: 0
     val valid = remember(traces) { traces.flatten().filterNotNull() }
     val low = baseline ?: ((valid.minOrNull() ?: 0.0) * .88).coerceAtLeast(0.0)
@@ -149,15 +150,21 @@ internal fun Spark(
                 val b = last ?: return
                 if (a == b) drawCircle(c, 1.15.dp.toPx(), a)
                 else {
-                    if (fill) {
+                    if (fill || style == "area") {
+                        val base = if (mirrored) size.height * .5f else yInset + h
                         val area =
                             Path().apply {
                                 addPath(outline)
-                                lineTo(b.x, yInset + h)
-                                lineTo(a.x, yInset + h)
+                                lineTo(b.x, base)
+                                lineTo(a.x, base)
                                 close()
                             }
-                        drawPath(area, Brush.verticalGradient(listOf(c.copy(.20f), c.copy(0f))))
+                        val start = if (mirrored && slot == 0) size.height else 0f
+                        val alpha = (if (style == "area") .29f else .20f) * c.alpha
+                        drawPath(
+                            area,
+                            Brush.verticalGradient(listOf(c.copy(alpha), c.copy(0f)), start, base),
+                        )
                     }
                     drawPath(
                         outline,
@@ -188,7 +195,10 @@ internal fun Spark(
                     if (first == null) {
                         outline.moveTo(pos.x, pos.y)
                         first = pos
-                    } else outline.lineTo(pos.x, pos.y)
+                    } else {
+                        if (style == "step") last?.let { outline.lineTo(pos.x, it.y) }
+                        outline.lineTo(pos.x, pos.y)
+                    }
                     last = pos
                 }
             }

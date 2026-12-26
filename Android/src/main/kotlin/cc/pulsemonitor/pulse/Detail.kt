@@ -353,8 +353,18 @@ private fun Summary(
                             if (available)
                                 Symbol(if (expanded == key) "upSmall" else "downSmall", 16, p.muted)
                         }
-                        Label(percent(amount, 1), if (larger) 18 else 20, p.text, semi)
-                        Meter(amount, 5)
+                        val gauge = LocalLayout.current.style.gauge
+                        if (gauge == "ring" && !larger) {
+                            Ring(
+                                amount,
+                                false,
+                                Modifier.align(Alignment.CenterHorizontally),
+                                digits = 1,
+                            )
+                        } else {
+                            Label(percent(amount, 1), if (larger) 18 else 20, p.text, semi)
+                            if (gauge != "value") Meter(amount, 5)
+                        }
                         val total = capacityLabel(key, capacity)
                         val usedLabel = if (used == null) null else bytes(used * 1048576)
                         val text =
