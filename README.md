@@ -16,15 +16,34 @@ Pulse 一次连接一个面板。可见服务器、历史范围和管理功能�
 
 ## 界面预览
 
-以下均为 iOS 模拟器截图，使用演示数据。点图可以放大查看。
+截图来自 iOS 模拟器，使用演示数据。点图可以放大查看。
 
-| [逐台对比资源与实时网速](docs/guide.md#对比) | [在同一时刻回看 CPU 与上下行](docs/guide.md#单机详情) |
-| :---: | :---: |
-| ![按 CPU 排序的资源热力表和最近 60 秒的上下行网速、逐台占比](docs/screenshots/comparison.png) | ![在近 7 天历史中选中 CPU 峰值，下载和上传读数同步到同一次采样](docs/screenshots/history.png) |
-| **[流量余额与到期排序](docs/guide.md#对比)** | **[从丢包时段定位到一条线路](docs/guide.md#线路)** |
-| ![按到期日排列各台余量，展开一台服务器的计费方式、重置日与续费信息](docs/screenshots/plans.png) | ![选中丢包高峰后查看对应节点的延迟、丢包率和 P95](docs/screenshots/network.png) |
-| **[服务器管理与 Cloudflare 用量](docs/guide.md#管理)** | **[面板连接与访问设置](docs/guide.md#开始使用)** |
-| ![管理员可维护服务器、修改站点设置并查看 Cloudflare 账号用量](docs/screenshots/admin.png) | ![连接页支持只读口令和自定义 User-Agent，管理员可查看站点访问权限](docs/screenshots/connection.png) |
+### 逐台对比，回看峰值
+
+在[对比页](docs/guide.md#对比)按 CPU 排序，或查看每台机器占总网速的比例。点进[单机详情](docs/guide.md#单机详情)，选中 CPU 峰值，就能看到当时的上传和下载速度。
+
+<p align="center">
+  <img src="docs/screenshots/comparison.png" width="400" alt="资源热力表和最近 60 秒的上下行网速、逐台占比">
+  <img src="docs/screenshots/history.png" width="400" alt="在近 7 天历史中选中 CPU 峰值，下载和上传读数同步到同一次采样">
+</p>
+
+### 查看套餐与线路
+
+从总览的「最近到期」进入[流量与到期](docs/guide.md#对比)，查看哪台机器需要续费。在[线路页](docs/guide.md#线路)选中丢包时段，再点一条线路查看延迟曲线、丢包率和 P95。
+
+<p align="center">
+  <img src="docs/screenshots/plans.png" width="400" alt="按到期日排列各台余量，展开一台服务器的计费方式、重置日与续费信息">
+  <img src="docs/screenshots/network.png" width="400" alt="选中丢包高峰后查看对应节点的延迟、丢包率和 P95">
+</p>
+
+### 连接与管理
+
+按面板设置选择[访问方式](docs/guide.md#开始使用)。管理员可以在[管理页](docs/guide.md#管理)维护服务器、调整探测与通知设置，查看 Cloudflare 账号用量。
+
+<p align="center">
+  <img src="docs/screenshots/connection.png" width="400" alt="连接页支持只读口令和自定义 User-Agent，管理员可查看站点访问权限">
+  <img src="docs/screenshots/admin.png" width="400" alt="管理员可维护服务器、修改站点设置并查看 Cloudflare 账号用量">
+</p>
 
 ## 数据与权限
 
