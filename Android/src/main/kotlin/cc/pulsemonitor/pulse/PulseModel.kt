@@ -6,6 +6,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.compose.runtime.*
+import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import java.security.KeyStore
@@ -158,11 +159,11 @@ internal class PulseModel(app: Application) : AndroidViewModel(app) {
             withContext(Dispatchers.Default) {
                 JSONArray(items.map { it.document() }).toString()
             }
-        preferences.edit().putString("recent", json).apply()
+        preferences.edit { putString("recent", json) }
     }
 
     fun applyTheme(layout: ThemeLayout) {
-        preferences.edit().putString("layout", layout.document()).apply()
+        preferences.edit { putString("layout", layout.document()) }
         theme = layout
     }
 
