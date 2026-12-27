@@ -85,7 +85,8 @@ internal fun Subscription(node: RowData, expanded: Boolean, toggle: () -> Unit) 
                 horizontalArrangement = Arrangement.spacedBy(9.dp),
             ) {
                 Symbol("calendar", 19, p.accent)
-                Label("流量与续费", 17, p.text, semi, Modifier.weight(1f))
+                Label("流量与续费", 17, p.text, semi, Modifier.marked(), lettering = 19)
+                Spacer(Modifier.weight(1f))
                 if (terms.isNotEmpty())
                     Symbol(if (expanded) "upSmall" else "downSmall", 16, p.muted)
             }

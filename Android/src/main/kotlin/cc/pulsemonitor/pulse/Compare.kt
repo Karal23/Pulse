@@ -308,7 +308,8 @@ private fun Matrix(
     val detail =
         when {
             section == "plans" && count > 0 ->
-                "$count 台有限额" + (if (over > 0) " · $over 台超额" else "")
+                quotaSummary(count, nodes.count { it.has("remaining") }) +
+                    (if (over > 0) " · $over 台超额" else "")
             section == "network" -> {
                 val traffic = nodes.filter { it.flag("traffic") }
                 val totals = traffic.flatMap {
@@ -365,7 +366,14 @@ private fun Matrix(
                                 20,
                                 p.accent,
                             )
-                        Label(title, 17, p.text, if (primary) semi else medium)
+                        Label(
+                            title,
+                            17,
+                            p.text,
+                            if (primary) semi else medium,
+                            Modifier.marked(1),
+                            lettering = 19,
+                        )
                     }
                     if (detail.isNotEmpty()) Label(detail, 14, p.muted, maxLines = 2)
                 }

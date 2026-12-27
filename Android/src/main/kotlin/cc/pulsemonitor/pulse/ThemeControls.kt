@@ -153,8 +153,52 @@ internal fun MaterialControls(style: ThemeDesign, changed: (ThemeDesign) -> Unit
             SelectStyle("卡片", style.surface, "plain" to "纯色", "tinted" to "微染", "outline" to "描边") {
                 changed(style.copy(surface = it))
             }
-            SelectStyle("背景", style.backdrop, "glow" to "柔光", "flat" to "纯色", "aurora" to "极光") {
-                changed(style.copy(backdrop = it))
+            val skin = style.skin
+            if (skin == null) {
+                SelectStyle(
+                    "背景",
+                    style.backdrop,
+                    "glow" to "柔光",
+                    "flat" to "纯色",
+                    "aurora" to "极光",
+                ) {
+                    changed(style.copy(backdrop = it))
+                }
+            } else {
+                fun edit(next: ThemeSkin) = changed(style.copy(skin = next))
+                SelectStyle(
+                    "标题",
+                    skin.font,
+                    "system" to "系统",
+                    "rounded" to "圆体",
+                    "serif" to "衬线",
+                    "handwritten" to "手写",
+                ) {
+                    edit(skin.copy(font = it))
+                }
+                if (skin.banner != null || skin.offline != null || skin.badge != null) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Label("插画与装饰", modifier = Modifier.weight(1f))
+                        Switch(skin.illustrations, { edit(skin.copy(illustrations = it)) })
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Label("边线")
+                    Slider(
+                        value = skin.border.toFloat(),
+                        valueRange = 0f..3f,
+                        steps = 29,
+                        modifier = Modifier.weight(1f).semantics { contentDescription = "边线" },
+                        onValueChange = {
+                            edit(skin.copy(border = (it * 10 + .5f).toInt() / 10.0))
+                        },
+                    )
+                    Label(decimal(skin.border, 1))
+                }
             }
         }
     }

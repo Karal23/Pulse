@@ -4,6 +4,8 @@ product: Pulse
 infoPath: Resources/Info.plist
 resources:
   - Resources/AppIcon.png
+  - Resources/Fonts/PulseInk.ttf
+  - Resources/Fonts/OFL.txt
   - Resources/Icons/AppIcon20x20@2x.png
   - Resources/Icons/AppIcon20x20@3x.png
   - Resources/Icons/AppIcon29x29@2x.png

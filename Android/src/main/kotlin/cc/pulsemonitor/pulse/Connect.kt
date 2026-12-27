@@ -211,7 +211,14 @@ internal fun Connect(
         ) {
             Spacer(Modifier.height(if (login) 112.dp else above))
             if (!login && !small) {
-                PulseWave(!showingAgent && menu.isEmpty())
+                val banner = p.skin?.header
+                if (banner != null)
+                    ThemeIllustration(
+                        banner,
+                        Modifier.height(142.dp),
+                        !showingAgent && menu.isEmpty(),
+                    )
+                else PulseWave(!showingAgent && menu.isEmpty())
                 Spacer(Modifier.height(16.dp))
             }
             Label(
@@ -220,6 +227,8 @@ internal fun Connect(
                 34,
                 p.text,
                 bold,
+                Modifier.marked(),
+                lettering = 40,
             )
             Spacer(Modifier.height(7.dp))
             Label(

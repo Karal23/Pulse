@@ -231,13 +231,18 @@ private struct MachineSnapshot: View {
                 proxy.scrollTo(Block.lines, anchor: .top)
             }
         }
+        .readingColors(theme.design.skin)
         .safeAreaBar(edge: .top, spacing: 0) {
             controls.padding(.horizontal, 22)
         }
         .background {
-            LinearGradient(colors: [theme.accent.opacity(0.085), .clear],
-                           startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.42))
-                .background(Color.page).ignoresSafeArea()
+            if let skin = theme.design.skin {
+                ThemePage(skin: skin).ignoresSafeArea()
+            } else {
+                LinearGradient(colors: [theme.accent.opacity(0.085), .clear],
+                               startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.42))
+                    .background(Color.page).ignoresSafeArea()
+            }
         }
         .navigationSubtitle(server.subtitle)
         .onChange(of: ready, initial: true) {
@@ -476,7 +481,7 @@ private struct MachineSnapshot: View {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 4) {
                     TraceKey(index: index)
-                    Text(item.title(in: dashboard)).font(.subheadline.weight(.semibold))
+                    Text(item.title(in: dashboard)).font(theme.letter(.subheadline.weight(.semibold), size: 17, relativeTo: .subheadline))
                     Spacer(minLength: 1)
                     disclosure(item)
                 }
@@ -578,7 +583,8 @@ private struct MachineSnapshot: View {
                 Divider()
             }
             HStack(spacing: 4) {
-                Text("线路").font(.headline).foregroundStyle(.primary)
+                Text("线路").font(theme.letter(.headline, size: 20, relativeTo: .headline))
+                    .marked(theme.design.skin, color: 3).foregroundStyle(.primary)
                 if !stacked, let range {
                     Text(Format.decimal(range.lowerBound) + "–" + Format.decimal(range.upperBound) + " ms")
                         .font(.caption.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.75)
@@ -904,7 +910,7 @@ private struct MachineSnapshot: View {
                     }
                 }
                 HStack {
-                    Text(item.title(in: dashboard)).font(.subheadline.weight(.semibold))
+                    Text(item.title(in: dashboard)).font(theme.letter(.subheadline.weight(.semibold), size: 17, relativeTo: .subheadline))
                     Spacer()
                     number(item, value: reading(item), font: .subheadline)
                 }

@@ -115,13 +115,34 @@ struct MaterialControls: View {
                 Text("描边").tag(PulseTheme.Design.Surface.outline)
             }.pickerStyle(.segmented)
         }
-        HStack {
-            Text("背景")
-            Picker("背景", selection: $design.backdrop) {
-                Text("柔光").tag(PulseTheme.Design.Backdrop.glow)
-                Text("纯色").tag(PulseTheme.Design.Backdrop.flat)
-                Text("极光").tag(PulseTheme.Design.Backdrop.aurora)
-            }.pickerStyle(.segmented)
+        if let skin = Binding($design.skin) {
+            HStack {
+                Text("标题")
+                Picker("标题", selection: skin.font) {
+                    Text("系统").tag(ThemeSkin.Typeface.system)
+                    Text("圆体").tag(ThemeSkin.Typeface.rounded)
+                    Text("衬线").tag(ThemeSkin.Typeface.serif)
+                    Text("手写").tag(ThemeSkin.Typeface.handwritten)
+                }.pickerStyle(.segmented)
+            }
+            if skin.wrappedValue.banner != nil || skin.wrappedValue.offline != nil || skin.wrappedValue.badge != nil {
+                Toggle("插画与装饰", isOn: skin.illustrations).accessibilityIdentifier("themeIllustrations")
+            }
+            HStack {
+                Text("边线")
+                Slider(value: skin.border, in: 0...3, step: 0.1)
+                    .accessibilityLabel("边线")
+                Text(skin.wrappedValue.border.formatted(.number.precision(.fractionLength(1)))).monospacedDigit()
+            }
+        } else {
+            HStack {
+                Text("背景")
+                Picker("背景", selection: $design.backdrop) {
+                    Text("柔光").tag(PulseTheme.Design.Backdrop.glow)
+                    Text("纯色").tag(PulseTheme.Design.Backdrop.flat)
+                    Text("极光").tag(PulseTheme.Design.Backdrop.aurora)
+                }.pickerStyle(.segmented)
+            }
         }
     }
 }

@@ -88,6 +88,7 @@ extension Server {
 }
 
 struct HomePlans: View {
+    @Environment(\.pulseTheme) private var theme
     let plans: PlanSummary
     let date: Date
     let trafficBase: Int
@@ -101,7 +102,8 @@ struct HomePlans: View {
             layout {
                 if plans.limited > 0 {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("剩余流量").foregroundStyle(.secondary).font(.subheadline)
+                        Text("剩余流量").font(theme.letter(.subheadline, size: 17, relativeTo: .subheadline))
+                            .marked(theme.design.skin, color: 1).foregroundStyle(theme.design.skin?.text ?? Color.secondary)
                         Text(plans.remaining.map { Format.bytes($0, base: trafficBase) } ?? "未知")
                             .font(.system(.title3, design: .rounded, weight: .bold)).monospacedDigit()
                         Text(plans.measured == plans.limited ? "\(plans.limited) 台有限额" : "已统计 \(plans.measured)/\(plans.limited) 台")
@@ -113,7 +115,8 @@ struct HomePlans: View {
                 if plans.dated > 0 {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 5) {
-                            Text("最近到期")
+                            Text("最近到期").font(theme.letter(.subheadline, size: 17, relativeTo: .subheadline))
+                                .marked(theme.design.skin, color: 2).foregroundStyle(theme.design.skin?.text ?? Color.secondary)
                             Spacer(minLength: 0)
                             DisclosureArrow()
                         }
@@ -159,6 +162,7 @@ struct HomePlans: View {
 }
 
 struct Meter: View {
+    @Environment(\.pulseTheme) private var theme
     static let stops: [Gradient.Stop] = [
         .init(color: Color(red: 0.02, green: 0.56, blue: 0.31), location: 0),
         .init(color: .green, location: 0.35),
@@ -174,6 +178,7 @@ struct Meter: View {
     // coordinate space without a geometry reader or a separate alpha mask.
     private struct Fill: Shape {
         var fraction: Double
+        var curve: ThemeSkin.Curve?
         var animatableData: Double {
             get { fraction }
             set { fraction = newValue }
@@ -181,7 +186,8 @@ struct Meter: View {
 
         func path(in rect: CGRect) -> Path {
             let width = rect.width * min(1, max(0, fraction))
-            return Capsule().path(in: CGRect(x: rect.minX, y: rect.minY, width: width, height: rect.height))
+            let area = CGRect(x: rect.minX, y: rect.minY, width: width, height: rect.height)
+            return curve.map { ThemeShape(curve: $0).path(in: area) } ?? Capsule().path(in: area)
         }
     }
 
@@ -191,7 +197,7 @@ struct Meter: View {
         let fraction = min(100, max(0, percent)) / 100
         ZStack(alignment: .leading) {
             Capsule().fill(Color.secondary.opacity(0.14))
-            Fill(fraction: fraction).fill(LinearGradient(stops: Self.stops, startPoint: .leading, endPoint: .trailing))
+            Fill(fraction: fraction, curve: theme.design.skin?.mark).fill(LinearGradient(stops: Self.stops, startPoint: .leading, endPoint: .trailing))
             .animation(reduced ? nil : .smooth(duration: 0.32), value: fraction)
         }
         .frame(height: height)

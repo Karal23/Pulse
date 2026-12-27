@@ -21,6 +21,43 @@ import Testing
         }
     }
 
+    @Test func drawingPackagesValidateGeometryAndKeepOlderFormatsUnchanged() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let data = try Data(contentsOf: root.appendingPathComponent("Themes/Pulse-Prism.pulsetheme"))
+        var theme = try PulseTheme.read(data)
+        #expect(theme.version == 3)
+        #expect(theme.design.skin?.font == .handwritten)
+        #expect(theme.design.skin?.banner?.drift == 2)
+        #expect(try PulseTheme.read(theme.document()) == theme)
+        var fields = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        var style = try #require(fields["style"] as? [String: Any])
+        let ink = try #require(style["skin"] as? [String: Any])
+        for (key, change, error): (String, Any, PulseTheme.Issue) in [
+            ("palette", [], .artwork), ("ink", ["no", "no"], .appearance),
+            ("secondary", ["#FFFFFF", "#000000"], .appearance),
+            ("mark", [[0, 0], [1, 1, 1]], .artwork), ("frame", [[0, 0], [0, 1000]], .artwork),
+            ("tile", ["width": 0, "height": 16, "paths": []], .artwork),
+            ("tile", ["width": 18, "height": 18, "paths": [["path": [[0, 0], [1, 1]], "stroke": "0", "floats": true]]], .artwork),
+            ("ring", [[0, 0], [0, 0, 0, 0, 0, 1, 0, 0]], .artwork),
+            ("badge", ["width": 9, "height": 16, "url": "https://example.test"], .format),
+            ("banner", ["width": 128, "height": 80, "paths": [["path": [[0, 0], [1, 1]], "stroke": "99"]]], .artwork),
+            ("scene", "image.png", .format), ("handwriting", "file", .format), ("binding", "remote", .format),
+            ("script", "untrusted", .format), ("url", "https://example.test", .format)
+        ] {
+            style["skin"] = ink.merging([key: change]) { _, value in value }
+            fields["style"] = style
+            #expect(throws: error) { try PulseTheme.read(JSONSerialization.data(withJSONObject: fields)) }
+        }
+        style["skin"] = ink
+        fields["style"] = style
+        fields["version"] = 2
+        #expect(throws: PulseTheme.Issue.format) { try PulseTheme.read(JSONSerialization.data(withJSONObject: fields)) }
+        theme.design.skin = nil
+        #expect(theme.version == 2)
+        #expect(try PulseTheme.read(theme.document()) == theme)
+    }
+
     @Test func extendedStyleRoundTrip() throws {
         var theme = PulseTheme.lagoon
         #expect(theme.version == 1)

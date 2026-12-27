@@ -95,6 +95,7 @@ struct ComparisonLine<Leading: View, Trailing: View>: View {
 }
 
 struct ComparisonHeader: View {
+    @Environment(\.pulseTheme) private var theme
     let section: ComparisonSection
     let symbol: String
     let detail: String?
@@ -104,9 +105,9 @@ struct ComparisonHeader: View {
         let heading = HStack(spacing: 9) {
             Image(systemName: symbol).foregroundStyle(.tint)
                 .frame(minWidth: 22).accessibilityHidden(true)
-            Text(title ?? section.rawValue)
+            Text(title ?? section.rawValue).marked(theme.design.skin, color: 1)
         }
-        .font(.headline)
+        .font(theme.letter(.headline, size: 20, relativeTo: .headline))
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
         .accessibilityIdentifier("table-" + section.prefix)

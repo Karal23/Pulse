@@ -126,6 +126,7 @@ struct ThemeDisplay: View {
             }
         }
         .padding(8)
+        .readingColors(theme.design.skin)
         .background { ReadingBackdrop() }
         .clipShape(.rect(cornerRadius: CGFloat(theme.radius + 8)))
         .accessibilityElement(children: .ignore)
@@ -149,13 +150,13 @@ struct ThemeDisplay: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 7) {
                 Circle().fill(Color.ocean).frame(width: 9, height: 9)
-                Text(second ? "沪港中转" : "华东 · 生产").font(.headline)
+                Text(second ? "沪港中转" : "华东 · 生产").font(theme.letter(.headline, size: 18, relativeTo: .headline))
             }
             CardInstruments(server: nil, date: Self.start, grid: grid, secondSample: second)
         }
         .padding(.vertical, 12).padding(.horizontal, grid ? 10 : 15)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .readingSurface(radius: 23)
+        .readingSurface(radius: 23, sticker: second ? 1 : 0)
     }
 
     private func summary(_ title: String, _ values: [Double]) -> some View {

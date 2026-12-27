@@ -77,15 +77,22 @@ struct ReadingPress: ButtonStyle {
 
 private struct ReadingSurface: View {
     var radius: CGFloat
+    var sticker: Int?
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.pulseTheme) private var theme
 
     var body: some View {
+        if let skin = theme.design.skin {
+            ThemeSurface(skin: skin, radius: radius + CGFloat(theme.radius - 22), sticker: sticker)
+        } else { standard }
+    }
+
+    private var standard: some View {
         let dark = scheme == .dark
         let rim = contrast == .increased ? 0.22 : 0.07
         let shape = RoundedRectangle(cornerRadius: radius + CGFloat(theme.radius - 22), style: .continuous)
-        shape.fill(Color.surface)
+        return shape.fill(Color.surface)
             .overlay {
                 switch theme.design.surface {
                 case .tinted:
@@ -118,8 +125,8 @@ extension View {
         .animation(reduced ? nil : .easeOut(duration: 0.18), value: id)
     }
 
-    func readingSurface(radius: CGFloat = 24) -> some View {
-        background { ReadingSurface(radius: radius) }
+    func readingSurface(radius: CGFloat = 24, sticker: Int? = nil) -> some View {
+        background { ReadingSurface(radius: radius, sticker: sticker) }
     }
 
     func metricGroup() -> some View {

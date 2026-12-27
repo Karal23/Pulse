@@ -188,7 +188,7 @@ internal fun ThemeDisplay(theme: ThemeLayout, tab: Int) {
                         ) {
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 InstrumentTile(first, null, true, Modifier.weight(1f))
-                                InstrumentTile(second, null, true, Modifier.weight(1f))
+                                InstrumentTile(second, null, true, Modifier.weight(1f), sticker = 1)
                             }
                         } else ServerTile(first, null)
                     1 ->

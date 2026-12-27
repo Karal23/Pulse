@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <key>UIAppFonts</key>
+    <array><string>PulseInk.ttf</string></array>
     <key>CFBundleDisplayName</key>
     <string>Pulse</string>
     <key>CFBundleDocumentTypes</key>
@@ -44,7 +46,7 @@
     <key>CFBundleShortVersionString</key>
     <string>6.0.1</string>
     <key>CFBundleVersion</key>
-    <string>13</string>
+    <string>14</string>
     <key>CFBundleIcons</key>
     <dict>
         <key>CFBundlePrimaryIcon</key>

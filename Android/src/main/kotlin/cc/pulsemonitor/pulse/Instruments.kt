@@ -35,6 +35,10 @@ internal fun Ring(value: Double?, small: Boolean, modifier: Modifier = Modifier,
     ) {
         Canvas(Modifier.matchParentSize()) {
             val width = (if (small) 3.5f else 4.5f).dp.toPx()
+            if (p.skin?.ring != null) {
+                customRing(p, p.skin.ring, width, amount)
+                return@Canvas
+            }
             drawCircle(
                 p.text.copy(.10f),
                 radius = (size.minDimension - width) / 2,
@@ -69,6 +73,7 @@ internal fun InstrumentTile(
     grid: Boolean,
     modifier: Modifier = Modifier,
     reserveSubtitle: Boolean = false,
+    sticker: Int = 0,
 ) {
     val p = ink
     val theme = LocalLayout.current
@@ -84,7 +89,7 @@ internal fun InstrumentTile(
         else Modifier.height(with(density) { height.sp.toDp() }).wrapContentHeight(unbounded = true)
     val caption = line(15)
 
-    Tile(modifier, 23) {
+    Tile(modifier, 23, sticker = sticker) {
         Column(
             Modifier.fillMaxWidth()
                 .padding(
@@ -114,6 +119,7 @@ internal fun InstrumentTile(
                         semi,
                         Modifier.weight(1f).then(line(22)),
                         maxLines = if (large) 2 else 1,
+                        lettering = if (grid && server.str("name").length >= 8) 16 else 19,
                     )
                     if (server.flag("pinned")) Symbol("pinned", 15, p.accent)
                     if (!grid && !large)
@@ -150,8 +156,9 @@ internal fun InstrumentTile(
                             Label(
                                 cardMetrics.getValue(key),
                                 if (grid) 12 else 13,
-                                p.muted,
+                                if (p.skin == null) p.muted else p.text,
                                 modifier = caption,
+                                lettering = if (grid) 14 else 16,
                             )
                             if (!ring) {
                                 Label(
@@ -176,8 +183,23 @@ internal fun InstrumentTile(
                     }
                 }
             } else {
-                Label("离线", 14, p.danger, semi)
-                Label(ageText(server.num("updated"), now), 13, p.muted)
+                if (grid && p.skin?.offline != null && p.skin.illustrations) {
+                    FlowRow(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Label("离线", 14, p.danger, semi)
+                        Label(ageText(server.num("updated"), now), 13, p.muted)
+                    }
+                    ThemeIllustration(
+                        p.skin.offline,
+                        Modifier.height(65.dp).align(Alignment.CenterHorizontally),
+                        live = false,
+                    )
+                } else {
+                    Label("离线", 14, p.danger, semi)
+                    Label(ageText(server.num("updated"), now), 13, p.muted)
+                }
             }
             for (row in style.rows) {
                 when (row) {

@@ -361,7 +361,7 @@ private fun Summary(
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Mark(index, p.lines[index])
-                            Label(title, 15, p.text, semi, Modifier.weight(1f))
+                            Label(title, 15, p.text, semi, Modifier.weight(1f), lettering = 17)
                             if (available)
                                 Symbol(if (expanded == key) "upSmall" else "downSmall", 16, p.muted)
                         }
@@ -542,7 +542,7 @@ private fun ProbeCard(
                 Rule()
             }
             Row(Modifier.heightIn(min = 29.dp), verticalAlignment = Alignment.CenterVertically) {
-                Label("线路", 17, p.text, semi)
+                Label("线路", 17, p.text, semi, Modifier.marked(3), lettering = 20)
                 if (low != null && high != null)
                     Label("  ${decimal(low)}–${decimal(high)} ms", 12, p.muted)
                 Spacer(Modifier.weight(1f))
@@ -754,7 +754,7 @@ private fun Equipment(node: RowData, now: Double?) {
                             19,
                             p.accent,
                         )
-                        Label(name, 17, p.text, semi)
+                        Label(name, 17, p.text, semi, Modifier.marked(), lettering = 19)
                     }
                     Fields(rows)
                 }

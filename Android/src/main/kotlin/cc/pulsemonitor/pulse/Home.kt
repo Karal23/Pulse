@@ -81,59 +81,75 @@ internal fun Home(
                                 warning > 0 -> p.amber
                                 else -> p.ocean
                             }
-                        FlowRow(
+                        val banner = p.skin?.header?.takeUnless { wideType }
+                        Row(
                             Modifier.fillMaxWidth().padding(horizontal = 7.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            itemVerticalAlignment = Alignment.CenterVertically,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Row(
-                                Modifier.heightIn(min = 43.dp).padding(end = 7.dp).press {
-                                    compare("resources", 0)
-                                },
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            FlowRow(
+                                Modifier.weight(1f),
+                                maxItemsInEachRow = if (banner != null) 1 else Int.MAX_VALUE,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                itemVerticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Orb(beacon, online > 0)
-                                Label(
-                                    if (offline == 0) "$online 台全部在线"
-                                    else "$online/${all.size} 台在线",
-                                    21,
-                                    p.text,
-                                    bold,
-                                    maxLines = 2,
-                                )
-                            }
-                            if (offline > 0 || warning > 0)
                                 Row(
-                                    Modifier.heightIn(min = 32.dp),
+                                    Modifier.heightIn(min = 43.dp).padding(end = 7.dp).press {
+                                        compare("resources", 0)
+                                    },
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
                                 ) {
-                                    if (offline > 0)
-                                        Label(
-                                            "$offline 台离线",
-                                            14,
-                                            p.danger,
-                                            medium,
-                                            Modifier.press { compare("resources", 1) },
-                                        )
-                                    if (data.optInt("alert") > 0)
-                                        Label(
-                                            "$warning 台需关注",
-                                            14,
-                                            p.amber,
-                                            medium,
-                                            Modifier.press { compare("resources", 2) },
-                                        )
-                                    else if (elevated > 0)
-                                        Label(
-                                            "$elevated 台延迟升高",
-                                            14,
-                                            p.amber,
-                                            medium,
-                                            Modifier.press { lines() },
-                                        )
+                                    Orb(beacon, online > 0)
+                                    Label(
+                                        if (offline == 0) "$online 台全部在线"
+                                        else "$online/${all.size} 台在线",
+                                        21,
+                                        p.text,
+                                        bold,
+                                        Modifier.marked(1),
+                                        maxLines = 2,
+                                        lettering = 27,
+                                    )
                                 }
+                                if (offline > 0 || warning > 0)
+                                    Row(
+                                        Modifier.heightIn(
+                                            min = if (banner == null) 32.dp else 44.dp
+                                        ),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(9.dp),
+                                    ) {
+                                        if (offline > 0)
+                                            Label(
+                                                "$offline 台离线",
+                                                14,
+                                                p.danger,
+                                                medium,
+                                                Modifier.press { compare("resources", 1) },
+                                            )
+                                        if (data.optInt("alert") > 0)
+                                            Label(
+                                                "$warning 台需关注",
+                                                14,
+                                                p.amber,
+                                                medium,
+                                                Modifier.press { compare("resources", 2) },
+                                            )
+                                        else if (elevated > 0)
+                                            Label(
+                                                "$elevated 台延迟升高",
+                                                14,
+                                                p.amber,
+                                                medium,
+                                                Modifier.press { lines() },
+                                            )
+                                    }
+                            }
+                            if (banner != null)
+                                ThemeIllustration(
+                                    banner,
+                                    Modifier.fillMaxWidth(.42f).widthIn(max = 158.dp),
+                                )
                         }
                     }
                 if (block == "totals" && (data.optInt("online") > 0 || data.has("monthly")))
@@ -167,10 +183,13 @@ internal fun Home(
                                                 if (key == "down") p.seriesBlue else p.indigo,
                                             )
                                         Label(
-                                            directions[key] ?: data.str("monthlyTitle"),
+                                            directions[key]
+                                                ?: if (data.flag("monthlyPartial")) "流量·部分"
+                                                else data.str("monthlyTitle"),
                                             14,
-                                            p.muted,
+                                            if (p.skin != null) p.text else p.muted,
                                             medium,
+                                            lettering = 17,
                                         )
                                     }
                                     ValueLabel(
@@ -197,7 +216,14 @@ internal fun Home(
                     .padding(horizontal = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Label(if (query.isBlank()) "服务器" else "找到 ${rows.size} 台", 19, p.text, bold)
+                Label(
+                    if (query.isBlank()) "服务器" else "找到 ${rows.size} 台",
+                    19,
+                    p.text,
+                    bold,
+                    Modifier.marked(),
+                    lettering = 24,
+                )
                 if (data.optInt("outside") > 0) {
                     Spacer(Modifier.width(8.dp))
                     Label(
@@ -212,25 +238,31 @@ internal fun Home(
                 ScopeChooser(model)
             }
         }
-        items(groups, key = { "server:" + it.first().str("id") }) { pair ->
+        itemsIndexed(groups, key = { _, pair -> "server:" + pair.first().str("id") }) { row, pair ->
             val holder =
-                Modifier.animateItem().padding(bottom = if (layout.compact) 6.dp else 10.dp)
+                Modifier.animateItem()
+                    .padding(
+                        bottom =
+                            if (p.skin?.badge != null) 16.dp
+                            else if (layout.compact) 6.dp else 10.dp
+                    )
             if (columns == 1) {
                 val server = pair.first()
-                ServerTile(server, data.num("timestamp"), holder.openTile(server, open))
+                ServerTile(server, data.num("timestamp"), holder.openTile(server, open), row)
             } else {
                 Row(
                     holder.height(IntrinsicSize.Min),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     val hasSubtitle = pair.any { it.subtitle().isNotEmpty() }
-                    for (server in pair) key(server.str("id")) {
+                    for ((column, server) in pair.withIndex()) key(server.str("id")) {
                         InstrumentTile(
                             server,
                             data.num("timestamp"),
                             true,
                             Modifier.weight(1f).fillMaxHeight().openTile(server, open),
                             reserveSubtitle = hasSubtitle,
+                            sticker = row * 2 + column,
                         )
                     }
                     if (pair.size == 1) Spacer(Modifier.weight(1f))
@@ -254,7 +286,9 @@ internal fun Home(
 private fun HomePlan(data: RowData, rows: List<RowData>, show: () -> Unit) {
     val p = ink
     val nearest = rows.firstOrNull { it.str("id") == data.str("nearest") }
-    val limited = rows.count { it.has("limit") }
+    val lowest = rows.firstOrNull { it.str("id") == data.str("lowest") }
+    val limited = data.optInt("limited")
+    val measured = data.optInt("measured")
     val over = data.optInt("over")
     val expired = data.optInt("expired")
     Tile(Modifier.padding(horizontal = 7.dp).press(action = show), radius = 20) {
@@ -263,9 +297,15 @@ private fun HomePlan(data: RowData, rows: List<RowData>, show: () -> Unit) {
         ) {
             if (limited > 0)
                 Column(Modifier.weight(1.15f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Label("剩余流量", 14, p.muted)
-                    Label(data.traffic("remaining"), 20, p.text, bold)
-                    Label("$limited 台有限额", 13, p.muted)
+                    Label(
+                        "剩余流量",
+                        14,
+                        if (p.skin == null) p.muted else p.text,
+                        modifier = Modifier.marked(1),
+                        lettering = 17,
+                    )
+                    Label(if (measured > 0) data.traffic("remaining") else "未知", 20, p.text, bold)
+                    Label(quotaSummary(limited, measured), 13, p.muted)
                 }
             if (rows.any { it.has("days") }) {
                 if (limited > 0)
@@ -276,7 +316,13 @@ private fun HomePlan(data: RowData, rows: List<RowData>, show: () -> Unit) {
                             .background(p.stroke)
                     )
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Label("最近到期", 14, p.muted)
+                    Label(
+                        "最近到期",
+                        14,
+                        if (p.skin == null) p.muted else p.text,
+                        modifier = Modifier.marked(2),
+                        lettering = 17,
+                    )
                     Label(
                         nearest?.str("countdown") ?: "均已过期",
                         17,
@@ -308,6 +354,19 @@ private fun HomePlan(data: RowData, rows: List<RowData>, show: () -> Unit) {
                     }
                 }
             }
+        else if (measured > 1 && lowest != null)
+            Column(Modifier.padding(horizontal = 15.dp)) {
+                Rule()
+                Row(
+                    Modifier.heightIn(min = 34.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Label("余量最少", 13, p.muted)
+                    Label(lowest.str("name"), 13, p.text, medium, Modifier.weight(1f))
+                    Label(lowest.traffic("remaining"), 13, lowest.balanceInk(p), semi)
+                }
+            }
     }
 }
 
@@ -323,19 +382,24 @@ internal fun StatusMark(server: RowData, size: Int = 16) {
 }
 
 @Composable
-internal fun ServerTile(server: RowData, now: Double?, modifier: Modifier = Modifier) {
+internal fun ServerTile(
+    server: RowData,
+    now: Double?,
+    modifier: Modifier = Modifier,
+    sticker: Int = 0,
+) {
     val style = LocalLayout.current.style
     if (
         style.gauge != "meter" ||
             style.metrics != resources.keys.toList() ||
             style.rows != listOf("speed", "plan")
     ) {
-        InstrumentTile(server, now, false, modifier)
+        InstrumentTile(server, now, false, modifier, sticker = sticker)
         return
     }
     val p = ink
     val larger = LocalDensity.current.fontScale > 1.12f
-    Tile(modifier, 22) {
+    Tile(modifier, 22, sticker = sticker) {
         Column(
             Modifier.fillMaxWidth()
                 .padding(

@@ -49,6 +49,12 @@ struct ReadingBackdrop: View {
     @Environment(\.pulseTheme) private var theme
 
     var body: some View {
+        if let skin = theme.design.skin {
+            ThemePage(skin: skin)
+        } else { standard }
+    }
+
+    private var standard: some View {
         ZStack {
             Color.page
             switch theme.design.backdrop {
@@ -101,18 +107,30 @@ struct ReadingRing: View {
     let value: Double?
     var small = false
     var digits = 0
+    @Environment(\.pulseTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
         let fraction = min(1, max(0, (value ?? 0) / 100))
         let width: CGFloat = small ? 3.5 : 4.5
         ZStack {
-            Circle().stroke(Color.secondary.opacity(0.14), lineWidth: width)
-            Circle().trim(from: 0, to: fraction)
-                .stroke(AngularGradient(stops: Meter.stops, center: .center),
-                        style: StrokeStyle(lineWidth: width, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-                .animation(reduced ? nil : .smooth(duration: 0.32), value: fraction)
+            if let skin = theme.design.skin, let path = skin.ring {
+                ThemeShape(curve: path).stroke(skin.text.opacity(0.23), lineWidth: width * 0.76)
+                ThemeShape(curve: path).trim(from: 0, to: fraction)
+                    .stroke(AngularGradient(stops: Meter.stops, center: .center,
+                                            startAngle: .degrees(-90), endAngle: .degrees(270)),
+                            style: StrokeStyle(lineWidth: width, lineCap: .round))
+                    .animation(reduced ? nil : .smooth(duration: 0.32), value: fraction)
+                ThemeShape(curve: path).stroke(skin.text.opacity(0.66), lineWidth: skin.border * 0.58)
+                    .padding(-width * 0.46)
+            } else {
+                Circle().stroke(Color.secondary.opacity(0.14), lineWidth: width)
+                Circle().trim(from: 0, to: fraction)
+                    .stroke(AngularGradient(stops: Meter.stops, center: .center),
+                            style: StrokeStyle(lineWidth: width, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .animation(reduced ? nil : .smooth(duration: 0.32), value: fraction)
+            }
             LiveNumber(Format.percent(value, digits: digits))
                 .font(.system(small ? .caption : .subheadline, design: .rounded, weight: .semibold))
                 .monospacedDigit()
@@ -176,7 +194,9 @@ struct CardInstruments: View {
         let alignment: HorizontalAlignment = grid || ring ? .center : .leading
         return VStack(alignment: alignment, spacing: 4) {
             if ring { ReadingRing(value: value, small: grid) }
-            Text(key.title).font(grid ? .caption : .footnote).foregroundStyle(.secondary)
+            Text(key.title)
+                .font(theme.letter(grid ? .caption : .footnote, size: grid ? 14 : 16, relativeTo: .footnote))
+                .foregroundStyle(theme.design.skin?.text ?? Color.secondary)
             if !ring {
                 LiveNumber(Format.percent(value))
                     .font(.system(grid ? .subheadline : .body, design: .rounded, weight: .semibold))

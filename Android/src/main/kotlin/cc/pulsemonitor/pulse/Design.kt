@@ -23,11 +23,18 @@ import kotlin.math.*
 internal class Ink(
     val dark: Boolean,
     val accent: Color = if (dark) Color(0xFF4DB0FF) else Color(0xFF055EE3),
+    val skin: ThemeSkin? = null,
 ) {
-    val page = if (dark) Color.Black else Color(0xFFF2F2F7)
-    val card = if (dark) Color(0xFF1C1C1E) else Color.White
-    val text = if (dark) Color(0xFFFAFAFC) else Color(0xFF06070A)
-    val muted = if (dark) Color(0xFF9F9FA7) else Color(0xFF77777D)
+    val page = skin?.color("page", dark) ?: if (dark) Color.Black else Color(0xFFF2F2F7)
+    val card = skin?.color("card", dark) ?: if (dark) Color(0xFF1C1C1E) else Color.White
+    val text = skin?.color("ink", dark) ?: if (dark) Color(0xFFFAFAFC) else Color(0xFF06070A)
+    val muted = skin?.color("secondary", dark) ?: if (dark) Color(0xFF9F9FA7) else Color(0xFF77777D)
+    private val markers =
+        skin?.let { List(it.accents) { index -> it.color(index.toString(), dark) } }
+            ?: listOf(accent)
+
+    fun marker(i: Int): Color = markers[i % markers.size]
+
     val hint = if (dark) Color(0xFF6B6B72) else Color(0xFFB9BAC0)
     val stroke = text.copy(alpha = if (dark) .13f else .11f)
     val ocean = if (dark) Color(0xFF24DBC2) else Color(0xFF007B6B)
@@ -50,8 +57,12 @@ internal val capsule = RoundedCornerShape(50)
 
 @Composable
 internal fun PulseAppearance(dark: Boolean, layout: ThemeLayout, body: @Composable () -> Unit) {
-    val palette = remember(dark, layout) { Ink(dark, layout.tint(dark)) }
-    CompositionLocalProvider(LocalPalette provides palette, LocalLayout provides layout) {
+    val palette = remember(dark, layout) { Ink(dark, layout.tint(dark), layout.style.skin) }
+    CompositionLocalProvider(
+        LocalPalette provides palette,
+        LocalLayout provides layout,
+        LocalLettering provides titleFont(layout.style.skin),
+    ) {
         MaterialTheme(
             colorScheme =
                 if (dark) darkColorScheme(primary = palette.accent, surface = palette.card)
@@ -70,11 +81,15 @@ internal fun Label(
     modifier: Modifier = Modifier,
     maxLines: Int = 1,
     align: TextAlign = TextAlign.Start,
+    lettering: Int? = null,
 ) {
+    val hand = if (lettering != null) LocalLettering.current else null
+    val pt = if (hand != null && lettering != null) lettering else size
     Text(
         text,
         color = color,
-        fontSize = size.sp,
+        fontSize = pt.sp,
+        fontFamily = hand,
         fontWeight = weight,
         modifier = modifier,
         maxLines = maxLines,
@@ -83,7 +98,7 @@ internal fun Label(
         style =
             TextStyle(
                 fontFeatureSettings = "tnum",
-                lineHeight = (size * 1.26f).sp,
+                lineHeight = (pt * if (hand != null) 1.16f else 1.26f).sp,
                 platformStyle = PlatformTextStyle(includeFontPadding = false),
             ),
     )
@@ -141,11 +156,23 @@ internal fun Modifier.glass(shape: Shape = capsule): Modifier {
 internal fun Tile(
     modifier: Modifier = Modifier,
     radius: Int = 22,
+    sticker: Int? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val layout = LocalLayout.current
     val p = ink
-    val shape = RoundedCornerShape((radius + layout.radius - 22).coerceIn(10, 34).dp)
+    val corners = (radius + layout.radius - 22).coerceIn(10, 34)
+    val shape = RoundedCornerShape(corners.dp)
+    if (layout.style.skin != null) {
+        Column(
+            modifier
+                .fillMaxWidth()
+                .framed(p, layout.style.skin, corners, layout.style.surface, sticker)
+                .clip(RoundedCornerShape((corners * .65f).dp)),
+            content = content,
+        )
+        return
+    }
     val surface =
         when (layout.style.surface) {
             "outline" -> Modifier.border(1.dp, p.accent.copy(if (p.dark) .52f else .32f), shape)
@@ -193,7 +220,11 @@ internal fun PanelButton(
 internal fun PageBackground(welcome: Boolean = false) {
     val p = ink
     val style = LocalLayout.current.style.backdrop
-    Canvas(Modifier.fillMaxSize()) {
+    if (p.skin != null) {
+        Spacer(Modifier.fillMaxSize().graphicsLayer().background(p.page).texture(p.skin.tile, p))
+        return
+    }
+    Canvas(Modifier.fillMaxSize().graphicsLayer()) {
         drawRect(p.page)
         if (!welcome && style == "flat") return@Canvas
         if (!welcome && style == "aurora") {

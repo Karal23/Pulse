@@ -42,6 +42,7 @@ internal data class ThemeDesign(
     val history: String = "line",
     val surface: String = "plain",
     val backdrop: String = "glow",
+    val skin: ThemeSkin? = null,
 ) {
     constructor(
         json: RowData
@@ -54,6 +55,7 @@ internal data class ThemeDesign(
         json.getString("history"),
         json.getString("surface"),
         json.getString("backdrop"),
+        json.optJSONObject("skin")?.let(::ThemeSkin),
     )
 
     fun json() =
@@ -66,6 +68,7 @@ internal data class ThemeDesign(
             .put("history", history)
             .put("surface", surface)
             .put("backdrop", backdrop)
+            .put("skin", skin?.json())
 }
 
 internal data class ThemeLayout(
@@ -97,7 +100,7 @@ internal data class ThemeLayout(
 
     fun document(): String =
         JSONObject()
-            .put("version", if (style == ThemeDesign()) 1 else 2)
+            .put("version", if (style.skin != null) 3 else if (style == ThemeDesign()) 1 else 2)
             .apply { if (style != ThemeDesign()) put("style", style.json()) }
             .put("name", name)
             .put("light", light)
@@ -107,7 +110,7 @@ internal data class ThemeLayout(
             .put("home", JSONArray(home))
             .put("comparison", JSONArray(comparison))
             .put("detail", JSONArray(detail))
-            .toString(2)
+            .let { if (style.skin == null) it.toString(2) else it.toString() }
 
     companion object {
         fun read(text: String): ThemeLayout {

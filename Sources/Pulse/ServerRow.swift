@@ -24,7 +24,7 @@ struct ScopedServerName: View {
 }
 
 struct ServerLink: View {
-    enum Style: Equatable { case home(Namespace.ID, grid: Bool), compact, complete }
+    enum Style: Equatable { case home(Namespace.ID, grid: Bool, sticker: Int), compact, complete }
 
     let server: Server
     let online: Bool
@@ -36,9 +36,10 @@ struct ServerLink: View {
     @Environment(Monitor.self) private var monitor
     @Environment(\.accessibilityReduceMotion) private var reduced
 
+    @Environment(\.pulseTheme) private var theme
     private var pinned: Bool { monitor.pins.contains(server.id) }
     private var paired: Bool {
-        if case .home(_, true) = style { return true }
+        if case .home(_, true, _) = style { return true }
         return false
     }
 
@@ -65,13 +66,13 @@ struct ServerLink: View {
         let content = ServerRow(server: server, online: online, pinned: pinned,
                                 dashboard: dashboard, style: style, rise: rise, date: day)
             .equatable()
-        if case .home(let cards, let grid) = style {
+        if case .home(let cards, let grid, let sticker) = style {
             let tile = content.padding(.horizontal, grid ? 12 : 16)
                 .frame(maxWidth: .infinity, maxHeight: grid ? .infinity : nil, alignment: .topLeading)
-                .readingSurface(radius: 23)
+                .readingSurface(radius: 23, sticker: sticker)
                 .contentShape(.rect(cornerRadius: 23))
             let route = HomeRoute.server(server.id, zoom: !reduced)
-            Group {
+            let control = Group {
                 if grid {
                     // Two NavigationLinks in the same List cell both handle a row activation.
                     Button { path.append(route) } label: { tile }
@@ -80,8 +81,12 @@ struct ServerLink: View {
                 }
             }
             .buttonStyle(ReadingPress())
-            .matchedTransitionSource(id: server.id, in: cards) { source in
-                source.background(Color.surface).clipShape(.rect(cornerRadius: 22))
+            if theme.design.skin != nil {
+                control.matchedTransitionSource(id: server.id, in: cards)
+            } else {
+                control.matchedTransitionSource(id: server.id, in: cards) { source in
+                    source.background(Color.surface).clipShape(.rect(cornerRadius: 22))
+                }
             }
         } else {
             NavigationLink(value: server.id) {
@@ -127,7 +132,7 @@ private struct ServerRow: View, Equatable {
         Group {
             switch style {
             case .compact: comparison
-            case .home(_, let grid):
+            case .home(_, let grid, _):
                 if grid || theme.design.gauge != .meter || theme.design.metrics != [.cpu, .memory, .disk] ||
                     theme.design.rows != [.speed, .plan] {
                     configured(grid: grid)
@@ -165,6 +170,10 @@ private struct ServerRow: View, Equatable {
                 CardInstruments(server: server, date: date, grid: grid)
             } else {
                 offline
+                if grid, let skin = theme.design.skin, skin.illustrations, let drawing = skin.offline {
+                    ThemeIllustration(drawing: drawing).frame(height: 65)
+                        .frame(maxWidth: .infinity)
+                }
                 if theme.design.rows.contains(.plan) && (server.plan.limit != nil || server.plan.expiry != nil) {
                     plan
                 }
@@ -199,6 +208,10 @@ private struct ServerRow: View, Equatable {
     }
 
     private var plan: some View {
+        let stacked = self.stacked || {
+            if case .home(_, true, _) = style { return true }
+            return false
+        }()
         let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
                              : AnyLayout(HStackLayout(spacing: 12))
         return layout {
@@ -233,7 +246,7 @@ private struct ServerRow: View, Equatable {
                         .foregroundStyle(!online ? Color.alertRed : warning ? Color.amber : Color.pulse)
                         .font(.caption.weight(.semibold))
                 }
-                ScopedServerName(server: server).font(.subheadline.weight(.semibold))
+                ScopedServerName(server: server).font(theme.letter(.subheadline.weight(.semibold), size: 16, relativeTo: .subheadline))
                     .lineLimit(2).fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -295,7 +308,7 @@ private struct ServerRow: View, Equatable {
 
     private var name: some View {
         HStack(spacing: 6) {
-            Text(server.name).font(.headline).lineLimit(typeSize.isAccessibilitySize ? nil : 1).truncationMode(.middle)
+            Text(server.name).font(theme.letter(.headline, size: 19, relativeTo: .headline)).lineLimit(typeSize.isAccessibilitySize ? nil : 1).truncationMode(.middle)
             if pinned { Image(systemName: "pin.fill").font(.caption).foregroundStyle(Color.pulse)
                     .transition(.scale.combined(with: .opacity)) }
         }

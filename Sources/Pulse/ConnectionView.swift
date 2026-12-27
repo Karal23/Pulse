@@ -80,6 +80,8 @@ struct ConnectionView: View {
         .onChange(of: userAgent) { _, _ in errorText = nil }
     }
 
+    private var buttonInk: Color { theme.design.skin != nil && scheme == .dark ? .black : .white }
+
     private var welcome: some View {
         GeometryReader { proxy in
             // Let the keyboard compress the margins, keeping the wave's drawing
@@ -89,7 +91,13 @@ struct ConnectionView: View {
                 VStack(spacing: 0) {
                     Spacer(minLength: tight ? 6 : 18)
                     if sizeClass != .compact {
-                        SignalArt(revealed: reduceMotion || appeared, paused: focused != nil || editingAgent)
+                        Group {
+                            if let banner = theme.design.skin?.header {
+                                ThemeIllustration(drawing: banner, live: focused == nil && !editingAgent)
+                            } else {
+                                SignalArt(revealed: reduceMotion || appeared, paused: focused != nil || editingAgent)
+                            }
+                        }
                             .frame(maxWidth: 540)
                             .frame(height: 142)
                             .padding(.bottom, tight ? 8 : 16)
@@ -97,7 +105,8 @@ struct ConnectionView: View {
                             .accessibilityHidden(true)
                     }
                     Text(monitor.panel == nil ? "Pulse" : "添加面板")
-                        .font(.system(.largeTitle, design: .rounded, weight: .bold))
+                        .font(theme.letter(.system(.largeTitle, design: .rounded, weight: .bold), size: 40, relativeTo: .largeTitle))
+                        .marked(theme.design.skin)
                         .fontWidth(.expanded)
                         .accessibilityAddTraits(.isHeader)
                     Text("CF-Server-Monitor · Komari · 极简探针 · Lite")
@@ -120,7 +129,7 @@ struct ConnectionView: View {
                         .readingSurface()
                         .overlay {
                             RoundedRectangle(cornerRadius: 24, style: .continuous)
-                                .strokeBorder(Color.pulse.opacity(focused == nil ? 0 : 0.38), lineWidth: 1.25)
+                                .strokeBorder(theme.accent.opacity(focused == nil ? 0 : 0.38), lineWidth: 1.25)
                                 .allowsHitTesting(false)
                         }
                         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: focused)
@@ -144,15 +153,15 @@ struct ConnectionView: View {
                         layout {
                             Button(action: submit) {
                                 HStack(spacing: 10) {
-                                    if submitting { ProgressView().tint(.white).controlSize(.regular) }
+                                    if submitting { ProgressView().tint(buttonInk).controlSize(.regular) }
                                     Text(submitting ? "正在连接…" : "连接面板")
                                 }
                                 .font(.headline)
-                                .foregroundStyle(.white)
+                                .foregroundStyle(buttonInk)
                                 .padding(.horizontal, 16)
                                 .padding(.vertical, 12)
                                 .frame(maxWidth: .infinity, minHeight: 54)
-                                .background(Color(red: 0.02, green: 0.34, blue: 0.82).gradient, in: .capsule)
+                                .background((theme.design.skin == nil ? Color(red: 0.02, green: 0.34, blue: 0.82) : theme.accent).gradient, in: .capsule)
                                 .overlay {
                                     Capsule().strokeBorder(.white.opacity(0.2), lineWidth: 0.75)
                                 }
@@ -189,11 +198,16 @@ struct ConnectionView: View {
             .scrollDismissesKeyboard(.interactively)
             .scrollBounceBehavior(.basedOnSize)
         }
+        .readingColors(theme.design.skin)
         .background {
-            LinearGradient(colors: [.pulse.opacity(0.08), .clear, .clear],
-                           startPoint: .top, endPoint: .bottom)
-                .background(Color.page)
-                .ignoresSafeArea()
+            if let skin = theme.design.skin {
+                ThemePage(skin: skin).ignoresSafeArea()
+            } else {
+                LinearGradient(colors: [.pulse.opacity(0.08), .clear, .clear],
+                               startPoint: .top, endPoint: .bottom)
+                    .background(Color.page)
+                    .ignoresSafeArea()
+            }
         }
         .overlay(alignment: .topLeading) {
             if monitor.panel != nil {
@@ -284,7 +298,7 @@ struct ConnectionView: View {
             if original == nil {
                 Label("User-Agent", systemImage: userAgent.isEmpty ? "slider.horizontal.3" : "checkmark.circle.fill")
                     .fontWeight(.medium)
-                    .foregroundStyle(Color.pulse)
+                    .foregroundStyle(theme.accent)
                     .frame(minHeight: 44)
                     .contentShape(.rect)
             } else {
@@ -402,7 +416,7 @@ struct ConnectionView: View {
     private var addressField: some View {
         HStack(spacing: 14) {
             if !type.isAccessibilitySize {
-                Image(systemName: "globe").foregroundStyle(focused == .address ? Color.pulse : .secondary)
+                Image(systemName: "globe").foregroundStyle(focused == .address ? theme.accent : .secondary)
                     .frame(width: 24).accessibilityHidden(true)
             }
             TextField(type.isAccessibilitySize ? "面板地址" : "面板域名或 HTTPS 地址", text: $address)
@@ -423,7 +437,7 @@ struct ConnectionView: View {
     private var secretField: some View {
         HStack(spacing: 14) {
             if !type.isAccessibilitySize {
-                Image(systemName: "key").foregroundStyle(focused == .password ? Color.pulse : .secondary)
+                Image(systemName: "key").foregroundStyle(focused == .password ? theme.accent : .secondary)
                     .frame(width: 24).accessibilityHidden(true)
             }
             SecureField("App 口令（可选）", text: $secret)

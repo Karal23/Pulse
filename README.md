@@ -6,6 +6,8 @@ Pulse 是一款原生 iPhone 服务器监控客户端。把 CF-Server-Monitor、
 
 本地实验分支还包含 [Android 原生客户端](Android/README.md) 和 [两端通用的主题包](Themes/README.md)，支持直接从 GitHub 仓库导入。两端实验版均已接入 [Lite 2.4.0](https://github.com/nuomiiiii/Lite/releases/tag/2.4.0)。可以自动识别或手选 Lite，支持访客、账号与两步验证码、系统 API Key。Pulse 只使用 Key 读取数据，管理操作需要账号登录。单机的「流量与续费」按面板返回的数据展示带宽、有效流量额度、下次重置、到期时刻和剩余价值。
 
+实验版还支持 [极光手帐](Themes/Pulse-Prism.pulsetheme)。格纸、昼夜插画、卡片轮廓和仪表形状都保存在主题文件中。可以按 [主题格式](Themes/README.md) 替换图形或调整布局，无需改动客户端。
+
 下方下载说明和实测版本适用于已发布的 iPhone 版，实验功能尚未随之发布。
 
 ![Pulse 多面板总览与切换菜单，展示三个来源的在线状态、流量和到期时间](docs/screenshots/multi-panel.webp)

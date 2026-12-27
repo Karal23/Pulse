@@ -43,7 +43,7 @@ package struct PulseTheme: Codable, Equatable, Sendable {
         get { style ?? Design() }
         set {
             style = newValue == Design() ? nil : newValue
-            version = style == nil ? 1 : 2
+            version = newValue.skin != nil ? 3 : (style == nil ? 1 : 2)
         }
     }
 
@@ -67,10 +67,11 @@ package struct PulseTheme: Codable, Equatable, Sendable {
         package var history = History.line
         package var surface = Surface.plain
         package var backdrop = Backdrop.glow
+        package var skin: ThemeSkin?
     }
 
     package enum Issue: LocalizedError, Equatable {
-        case size, format, version, layout, appearance
+        case size, format, version, layout, appearance, artwork
 
         package var errorDescription: String? {
             switch self {
@@ -78,6 +79,7 @@ package struct PulseTheme: Codable, Equatable, Sendable {
             case .format: "无法识别主题。请选择完整的 Pulse 主题文件。"
             case .version: "此版本的 Pulse 不支持该主题版本。"
             case .layout: "布局有重复、缺失或不支持的卡片。"
+            case .artwork: "图案超出绘制范围，请检查路径、尺寸和颜色引用。"
             case .appearance: "请检查名称、卡片圆角和浅色、深色强调色的对比度。"
             }
         }
@@ -89,14 +91,19 @@ package struct PulseTheme: Codable, Equatable, Sendable {
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw Issue.format
         }
-        guard let version = object["version"] as? Int, [1, 2].contains(version) else { throw Issue.version }
+        guard let version = object["version"] as? Int, [1, 2, 3].contains(version) else { throw Issue.version }
         var keys: Set<String> = ["version", "name", "light", "dark", "radius", "compact",
                                  "home", "comparison", "detail"]
-        if version == 2 {
+        if version >= 2 {
             keys.insert("style")
-            guard let style = object["style"] as? [String: Any],
-                  Set(style.keys) == ["layout", "gauge", "metrics", "rows", "comparison",
-                                      "history", "surface", "backdrop"] else { throw Issue.format }
+            guard let style = object["style"] as? [String: Any] else { throw Issue.format }
+            var fields: Set<String> = ["layout", "gauge", "metrics", "rows", "comparison",
+                                       "history", "surface", "backdrop"]
+            if version == 3 {
+                fields.insert("skin")
+                try ThemeSkin.checkKeys(style["skin"])
+            }
+            guard Set(style.keys) == fields else { throw Issue.format }
         }
         guard Set(object.keys) == keys,
               var theme = try? JSONDecoder().decode(Self.self, from: data) else { throw Issue.format }
@@ -108,8 +115,10 @@ package struct PulseTheme: Codable, Equatable, Sendable {
     package func document() throws -> Data {
         try validate()
         let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .prettyPrinted]
-        return try encoder.encode(self)
+        encoder.outputFormatting = version == 3 ? [.sortedKeys, .withoutEscapingSlashes] : [.sortedKeys, .prettyPrinted]
+        let data = try encoder.encode(self)
+        guard data.count <= Self.byteLimit else { throw Issue.size }
+        return data
     }
 
     package static func read(file url: URL) throws -> Self {
@@ -146,6 +155,7 @@ package struct PulseTheme: Codable, Equatable, Sendable {
               1.05 / (day + 0.05) >= 4.5, (night + 0.05) / 0.062 >= 4.5 else {
             throw Issue.appearance
         }
+        try design.skin?.validate()
         guard (1...3).contains(design.metrics.count), Set(design.metrics).count == design.metrics.count,
               Set(design.rows).count == design.rows.count,
               home.contains("status"), Set(home).count == home.count, Set(home).isSubset(of: Self.standard.home),
@@ -153,7 +163,7 @@ package struct PulseTheme: Codable, Equatable, Sendable {
               detail.sorted() == Self.standard.detail.sorted() else { throw Issue.layout }
     }
 
-    private static func luminance(_ hex: String) -> Double? {
+    static func luminance(_ hex: String) -> Double? {
         guard hex.utf8.count == 7, hex.first == "#", hex.dropFirst().allSatisfy(\.isHexDigit),
               let rgb = UInt32(hex.dropFirst(), radix: 16) else { return nil }
         func linear(_ shift: Int) -> Double {

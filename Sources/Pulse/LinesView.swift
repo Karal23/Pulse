@@ -10,6 +10,7 @@ struct LineDestination: Hashable {
 }
 
 struct LinesView: View {
+    @Environment(\.pulseTheme) private var theme
     let cluster: Cluster
     let dashboard: Dashboard
     let survey: LineSurvey
@@ -82,9 +83,13 @@ struct LinesView: View {
                 }
             }
         }
+        .readingColors(theme.design.skin)
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .background(Color.page)
+        .background {
+            if let skin = theme.design.skin { ThemePage(skin: skin).ignoresSafeArea() }
+            else { Color.page.ignoresSafeArea() }
+        }
         .navigationTitle("线路")
         .navigationSubtitle(monitor.scopeSubtitle(fallback: "\(rows.count) 台服务器"))
         .navigationBarTitleDisplayMode(.inline)
@@ -180,7 +185,7 @@ struct LinesView: View {
                         Image(systemName: "clock.fill").foregroundStyle(Color.pulse)
                             .frame(width: 22, height: 22)
                     }
-                    Text(title).font(.title3.weight(.bold))
+                    Text(title).font(theme.letter(.title3.weight(.bold), size: 22, relativeTo: .title3)).marked(theme.design.skin)
                         .foregroundStyle(count > 0 ? Color.amber : Color.primary)
                         .contentTransition(reduced ? .identity : .numericText())
                 }
@@ -233,6 +238,7 @@ struct LinesView: View {
     }
 }
 private struct ServerLines: View {
+    @Environment(\.pulseTheme) private var theme
     let server: Server
     let online: Bool
     let lines: [LineSurvey.Line]
@@ -251,7 +257,7 @@ private struct ServerLines: View {
         VStack(alignment: .leading, spacing: 0) {
             Button { path.append(server.id) } label: {
                 HStack(spacing: 5) {
-                    ScopedServerName(server: server).font(.headline).foregroundStyle(Color.primary).lineLimit(stacked ? nil : 2).truncationMode(.middle)
+                    ScopedServerName(server: server).font(theme.letter(.headline, size: 19, relativeTo: .headline)).foregroundStyle(Color.primary).lineLimit(stacked ? nil : 2).truncationMode(.middle)
                     Spacer(minLength: 0)
                     if !online {
                         Text("离线").foregroundStyle(Color.alertRed)

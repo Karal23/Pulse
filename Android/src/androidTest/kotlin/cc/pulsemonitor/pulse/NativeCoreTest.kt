@@ -1,6 +1,7 @@
 package cc.pulsemonitor.pulse
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -59,6 +60,21 @@ class NativeCoreTest {
         assertEquals("[7]", selected())
         request("addNode", context, "name" to "临时节点", "code" to code)
         removeNewServer(context, "临时节点", code)
+    }
+
+    @Test
+    fun vectorThemeSurvivesEditingAndExport() {
+        val assets = InstrumentationRegistry.getInstrumentation().context.assets
+        val document = assets.open("Pulse-Prism.pulsetheme").bufferedReader().use { it.readText() }
+        val imported = ThemeLayout.read(document)
+        assertNotNull(imported.style.skin)
+        val edited = imported.copy(name = "自选", compact = !imported.compact)
+        val data = edited.document()
+        assertTrue(data.toByteArray().size <= 32768)
+        assertEquals(edited, ThemeLayout.read(data))
+        val invalid = RowData(data)
+        invalid.getJSONObject("style").getJSONObject("skin").put("url", "file.test")
+        assertTrue(Bridge.execute("theme", mapOf("document" to invalid.toString())).has("error"))
     }
 
     @Test
@@ -358,6 +374,9 @@ class NativeCoreTest {
             assertTrue(visible.all { it.str("kind") == "Lite" })
             assertEquals("TW", visible.first().str("region"))
             assertEquals("USD 3.25", visible.first().str("residual"))
+            assertTrue(lite.flag("monthlyPartial"))
+            assertEquals("已统计 5/6 台", quotaSummary(lite.getInt("limited"), lite.getInt("measured")))
+            assertEquals("node-0", lite.str("lowest"))
             repeat(4) {
                 val summary = request("lines", "force" to "true")
                 assertEquals(0, summary.getInt("failedLines"))

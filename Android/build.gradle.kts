@@ -12,11 +12,13 @@ android {
         applicationId = "cc.pulsemonitor.pulse"
         minSdk = 28
         targetSdk = 36
-        versionCode = 13
+        versionCode = 14
         versionName = "6.0.1"
         manifestPlaceholders["pulseLabel"] = "Pulse"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
+    sourceSets.getByName("main").assets.srcDir("../Resources/Fonts")
+    sourceSets.getByName("androidTest").assets.srcDir("../Themes")
     buildTypes {
         debug {
             applicationIdSuffix = ".experiment"

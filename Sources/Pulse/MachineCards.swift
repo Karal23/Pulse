@@ -3,6 +3,7 @@ import SwiftUI
 import PulseCore
 
 struct MachineHeader: View {
+    @Environment(\.pulseTheme) private var theme
     let title: String
     let symbol: String
     let id: String
@@ -15,11 +16,11 @@ struct MachineHeader: View {
 
     var body: some View {
         Label {
-            Text(title)
+            Text(title).marked(theme.design.skin)
         } icon: {
-            Image(systemName: symbol).foregroundStyle(Color.pulse)
+            Image(systemName: symbol).foregroundStyle(theme.design.skin == nil ? Color.pulse : theme.accent)
         }
-        .font(.headline)
+        .font(theme.letter(.headline, size: 19, relativeTo: .headline))
         .accessibilityAddTraits(.isHeader)
         .accessibilityIdentifier(id)
     }

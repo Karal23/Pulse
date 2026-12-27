@@ -122,7 +122,12 @@ struct NodeDirectory: View {
                     more(sections.filter { !$0.primary }, rows: rows, cluster: scope)
                 }
             }
+            .readingColors(theme.design.skin)
             .listStyle(.insetGrouped)
+            .scrollContentBackground(theme.design.skin == nil ? .automatic : .hidden)
+            .background {
+                if let skin = theme.design.skin { ThemePage(skin: skin).ignoresSafeArea() }
+            }
             .listSectionSpacing(theme.compact ? 9 : 15)
             .contentMargins(.top, 10, for: .scrollContent)
             .refreshable { await monitor.refresh(); captureOrder(sortKey) }
@@ -376,7 +381,7 @@ struct NodeDirectory: View {
     }
 
     private func tableSurface(_ edge: VerticalEdge? = nil) -> TableSurface? {
-        theme.design.surface == .plain ? nil : TableSurface(edge: edge)
+        theme.design.surface == .plain && theme.design.skin == nil ? nil : TableSurface(edge: edge)
     }
 
     private func comparison(_ section: ComparisonSection, rows: [Server]) -> some View {
@@ -452,8 +457,21 @@ private struct TableSurface: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
+        if let skin = theme.design.skin {
+            // The system clips an inset list to its own continuous corners.
+            let outline = RoundedRectangle(cornerRadius: 26, style: .continuous)
+            let color = theme.design.surface == .outline ? theme.accent : skin.text.opacity(0.8)
+            outline.fill(skin.surface)
+                .overlay { outline.strokeBorder(color, lineWidth: skin.border) }
+                .padding(.top, edge == .top ? 0 : -36)
+                .padding(.bottom, edge == .bottom ? 0 : -36)
+                .clipped()
+        } else { regular }
+    }
+
+    private var regular: some View {
         let dark = scheme == .dark
-        Color.surface.overlay {
+        return Color.surface.overlay {
             switch theme.design.surface {
             case .tinted:
                 LinearGradient(colors: [theme.accent.opacity(dark ? 0.15 : 0.075), .clear],

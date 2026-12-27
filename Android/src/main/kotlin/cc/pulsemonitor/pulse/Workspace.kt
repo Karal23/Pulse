@@ -182,7 +182,7 @@ internal fun Workspace(model: PulseModel) {
                     current?.origin,
                     pop,
                     collection = {
-                        if (tab == 0) PageBackground(false)
+                        if (tab == 0 || p.skin != null) PageBackground(false)
                         Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
                             if (tab != 3) {
                                 Box(
@@ -195,7 +195,7 @@ internal fun Workspace(model: PulseModel) {
                                         Column(
                                             Modifier.align(Alignment.CenterStart).fillMaxWidth(.52f)
                                         ) {
-                                            Label("Pulse", 22, p.text, bold)
+                                            Label("Pulse", 22, p.text, bold, lettering = 26)
                                             Label(
                                                 listOfNotNull(
                                                         data.str("title"),

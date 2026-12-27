@@ -292,6 +292,7 @@ internal fun Lines(
                                 semi,
                                 Modifier.weight(1f),
                                 maxLines = if (stacked) 3 else 2,
+                                lettering = 19,
                             )
                             when {
                                 !host.flag("online") -> Label("离线", 13, p.danger, medium)

@@ -59,23 +59,24 @@ struct HomeView: View {
             }
             ForEach(servers.enumerated().filter { !grid || $0.offset.isMultiple(of: 2) }, id: \.element.id) { i, server in
                 HStack(alignment: .top, spacing: 10) {
-                    card(server, grid: grid, rise: rises[server.id])
+                    card(server, grid: grid, sticker: i, rise: rises[server.id])
                     if grid {
                         if servers.indices.contains(i + 1) {
                             let other = servers[i + 1]
-                            card(other, grid: true, rise: rises[other.id])
+                            card(other, grid: true, sticker: i+1, rise: rises[other.id])
                         } else {
                             Color.clear.frame(maxWidth: .infinity)
                         }
                     }
                 }
                 .listRowInsets(.horizontal, 16)
-                .listRowInsets(.vertical, theme.compact ? 3 : 5)
+                .listRowInsets(.vertical, theme.design.skin?.badge != nil ? 8 : (theme.compact ? 3 : 5))
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
             }
         }
         .onGeometryChange(for: Bool.self) { $0.size.width >= 360 } action: { fitsColumns = $0 }
+        .readingColors(theme.design.skin)
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background { ReadingBackdrop().ignoresSafeArea() }
@@ -103,9 +104,9 @@ struct HomeView: View {
         }
     }
 
-    private func card(_ server: Server, grid: Bool, rise: LineSurvey.Line?) -> some View {
+    private func card(_ server: Server, grid: Bool, sticker: Int, rise: LineSurvey.Line?) -> some View {
         ServerLink(server: server, online: server.isOnline(at: cluster.date), day: cluster.billingDay, dashboard: dashboard,
-                   style: .home(cards, grid: grid), rise: rise, path: $path)
+                   style: .home(cards, grid: grid, sticker: sticker), rise: rise, path: $path)
             .frame(maxWidth: .infinity)
     }
 
@@ -116,7 +117,9 @@ struct HomeView: View {
         return layout {
             HStack(spacing: 12) {
                 Text(search.isEmpty ? "服务器" : "找到 \(count) 台")
-                    .font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                    .font(theme.letter(.title3.bold(), size: 24, relativeTo: .title3))
+                    .marked(theme.design.skin)
+                    .accessibilityAddTraits(.isHeader)
                     .layoutPriority(1)
                 if search.isEmpty && cluster.outsideIssues > 0 {
                     outsideIssues.transition(.opacity)
@@ -204,46 +207,69 @@ private struct HomeDigest: View {
         .padding(.top, 5)
     }
 
-    private var status: some View {
-        layout {
-            Button { compare(.resources, .all) } label: {
-                HStack(spacing: 8) {
-                    SyncBeacon(stale: monitor.problem != nil, offline: !cluster.offline.isEmpty,
-                               warning: !cluster.attention.isEmpty || !rises.isEmpty,
-                               live: path.isEmpty && !cluster.online.isEmpty)
-                    Text(onlineText)
-                        .font(.system(.title2, design: .rounded, weight: .bold))
-                        .lineLimit(type.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.78)
-                        .monospacedDigit()
-                }
-                .frame(minHeight: 44).contentShape(.rect)
-            }
-            .accessibilityLabel(onlineText)
-            .accessibilityValue("上次同步 " + cluster.date.formatted(date: .omitted, time: .standard))
-            .accessibilityHint("对比全部服务器")
-            .accessibilityIdentifier("allNodes")
-            if !stacked { Spacer(minLength: 0) }
-            layout {
-                if !cluster.offline.isEmpty { filter("离线", count: cluster.offline.count, key: .offline) }
-                if !cluster.attention.isEmpty {
-                    let count = cluster.attention.count + rises.count { !$0.server.metrics.needsAttention }
-                    filter("需关注", count: count, key: .attention)
-                }
-                else if let first = rises.first {
-                    Button {
-                        if rises.count == 1 { path.append(first.server.id) } else { showLines() }
-                    } label: {
-                        Text("\(rises.count) 台延迟升高").foregroundStyle(Color.amber)
-                            .frame(minHeight: 44).contentShape(.rect)
+    @ViewBuilder private var status: some View {
+        if let banner = theme.design.skin?.header, type < .xxLarge {
+            HStack(spacing: 3) {
+                VStack(alignment: .leading, spacing: 0) {
+                    statusLink
+                    if !cluster.offline.isEmpty || !cluster.attention.isEmpty || !rises.isEmpty {
+                        filters
                     }
-                    .accessibilityIdentifier("risingLatency")
                 }
+                .layoutPriority(1)
+                Spacer(minLength: 0)
+                ThemeIllustration(drawing: banner, live: path.isEmpty).frame(maxWidth: 158, maxHeight: 94)
             }
-            .font(.subheadline.weight(.medium))
-            .lineLimit(stacked ? nil : 1).minimumScaleFactor(0.75)
-            .frame(minHeight: 44, alignment: .leading)
-            .animation(reduced ? nil : .easeInOut(duration: 0.28), value: cluster.attention.isEmpty)
+        } else {
+            layout {
+                statusLink
+                if !stacked { Spacer(minLength: 0) }
+                filters
+            }
         }
+    }
+
+    private var statusLink: some View {
+        Button { compare(.resources, .all) } label: {
+            HStack(spacing: 8) {
+                SyncBeacon(stale: monitor.problem != nil, offline: !cluster.offline.isEmpty,
+                           warning: !cluster.attention.isEmpty || !rises.isEmpty,
+                           live: path.isEmpty && !cluster.online.isEmpty)
+                Text(onlineText)
+                    .font(theme.letter(.system(.title2, design: .rounded, weight: .bold), size: 29, relativeTo: .title2))
+                    .marked(theme.design.skin, color: 1)
+                    .lineLimit(type.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.78)
+                    .monospacedDigit()
+            }
+            .frame(minHeight: 44).contentShape(.rect)
+        }
+        .accessibilityLabel(onlineText)
+        .accessibilityValue("上次同步 " + cluster.date.formatted(date: .omitted, time: .standard))
+        .accessibilityHint("对比全部服务器")
+        .accessibilityIdentifier("allNodes")
+    }
+
+    private var filters: some View {
+        layout {
+            if !cluster.offline.isEmpty { filter("离线", count: cluster.offline.count, key: .offline) }
+            if !cluster.attention.isEmpty {
+                let count = cluster.attention.count + rises.count { !$0.server.metrics.needsAttention }
+                filter("需关注", count: count, key: .attention)
+            }
+            else if let first = rises.first {
+                Button {
+                    if rises.count == 1 { path.append(first.server.id) } else { showLines() }
+                } label: {
+                    Text("\(rises.count) 台延迟升高").foregroundStyle(Color.amber)
+                        .frame(minHeight: 44).contentShape(.rect)
+                }
+                .accessibilityIdentifier("risingLatency")
+            }
+        }
+        .font(.subheadline.weight(.medium))
+        .lineLimit(stacked ? nil : 1).minimumScaleFactor(0.75)
+        .frame(minHeight: 44, alignment: .leading)
+        .animation(reduced ? nil : .easeInOut(duration: 0.28), value: cluster.attention.isEmpty)
     }
 
     private func filter(_ title: String, count: Int, key: NodeFilter) -> some View {
@@ -346,7 +372,8 @@ private struct HomeDigest: View {
                 }
                 Text(title)
             }
-            .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+            .font(theme.letter(.subheadline.weight(.medium), size: 17, relativeTo: .subheadline))
+            .foregroundStyle(theme.design.skin?.text ?? Color.secondary)
             if sideBySide { Spacer() }
             let amount = Text(value).font(.system(.title2, design: .rounded, weight: .bold))
             let suffix = Text(unit.isEmpty ? "" : " " + unit).font(.footnote.weight(.medium)).foregroundStyle(.secondary)

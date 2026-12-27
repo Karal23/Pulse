@@ -42,9 +42,13 @@ import PulseCore
         root["monthlyTitle"] = scope.members.contains { $0.backend != .cf } ? "本期流量" : "本月流量"
         root["online"] = scope.online.count
         root["alert"] = scope.attention.count
-        root["monthly"] = scope.monthlyTraffic.bytes
+        let traffic = scope.monthlyTraffic
+        root["monthly"] = traffic.bytes
+        root["monthlyPartial"] = traffic.bytes != nil && !traffic.complete
         root["remaining"] = plan.remaining
-        root["limited"] = plan.measured
+        root["limited"] = plan.limited
+        root["measured"] = plan.measured
+        root["lowest"] = plan.lowest?.id
         root["used"] = plan.used
         root["capacity"] = plan.capacity
         root["expired"] = plan.expired

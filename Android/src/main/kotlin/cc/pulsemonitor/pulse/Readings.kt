@@ -75,6 +75,9 @@ internal fun RowData.traffic(key: String): String {
     return bytes(num(key), base)
 }
 
+internal fun quotaSummary(limited: Int, measured: Int) =
+    if (limited == measured) "$limited 台有限额" else "已统计 $measured/$limited 台"
+
 internal fun RowData.hasLoss() = rows("lines").any { (it.num("loss") ?: 0.0) > 0 }
 
 internal fun RowData.rising() = rows("lines").any { it.flag("elevated") }
@@ -183,7 +186,13 @@ internal fun Meter(value: Double?, height: Int = 4) {
     Canvas(Modifier.fillMaxWidth().height(height.dp)) {
         val corner = CornerRadius(size.height / 2)
         drawRoundRect(p.text.copy(.075f), cornerRadius = corner)
-        if (amount > 0)
+        if (p.skin?.mark != null) {
+            if (amount > 0)
+                drawPath(
+                    p.skin.mark.path(size.width * amount, size.height),
+                    Brush.horizontalGradient(*loadStops),
+                )
+        } else if (amount > 0)
             drawRoundRect(
                 Brush.horizontalGradient(*loadStops),
                 size = Size(size.width * amount, size.height),
