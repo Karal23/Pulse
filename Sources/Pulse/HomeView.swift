@@ -26,8 +26,8 @@ struct HomeView: View {
             if pins.contains(server.id) { return -1 }
             return priorities?[server.id] ?? 2
         }
-        return cluster.members.filter { query.isEmpty || $0.matches(query) }
-            .sorted { rank($0) < rank($1) }
+        let matches = query.isEmpty ? cluster.members : cluster.members.filter { $0.matches(query) }
+        return matches.sorted { rank($0) < rank($1) }
     }
 
     var body: some View {
@@ -57,23 +57,31 @@ struct HomeView: View {
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
             }
-            ForEach(servers.enumerated().filter { !grid || $0.offset.isMultiple(of: 2) }, id: \.element.id) { i, server in
-                HStack(alignment: .top, spacing: 10) {
-                    card(server, grid: grid, sticker: i, rise: rises[server.id])
-                    if grid {
-                        if servers.indices.contains(i + 1) {
-                            let other = servers[i + 1]
-                            card(other, grid: true, sticker: i+1, rise: rises[other.id])
-                        } else {
-                            Color.clear.frame(maxWidth: .infinity)
+            Group {
+                if grid {
+                    ForEach(servers.enumerated().filter { $0.offset.isMultiple(of: 2) }, id: \.element.id) { i, server in
+                        HStack(alignment: .top, spacing: 10) {
+                            card(server, grid: true, sticker: i, rise: rises[server.id])
+                                .frame(maxWidth: .infinity)
+                            if servers.indices.contains(i + 1) {
+                                let other = servers[i + 1]
+                                card(other, grid: true, sticker: i + 1, rise: rises[other.id])
+                                    .frame(maxWidth: .infinity)
+                            } else {
+                                Color.clear.frame(maxWidth: .infinity)
+                            }
                         }
                     }
+                } else {
+                    ForEach(servers.enumerated(), id: \.element.id) { i, server in
+                        card(server, grid: false, sticker: i, rise: rises[server.id])
+                    }
                 }
-                .listRowInsets(.horizontal, 16)
-                .listRowInsets(.vertical, theme.design.skin?.badge != nil ? 8 : (theme.compact ? 3 : 5))
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
             }
+            .listRowInsets(.horizontal, 16)
+            .listRowInsets(.vertical, theme.design.skin?.badge != nil ? 8 : (theme.compact ? 3 : 5))
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
         }
         .onGeometryChange(for: Bool.self) { $0.size.width >= 360 } action: { fitsColumns = $0 }
         .readingColors(theme.design.skin)
@@ -106,8 +114,8 @@ struct HomeView: View {
 
     private func card(_ server: Server, grid: Bool, sticker: Int, rise: LineSurvey.Line?) -> some View {
         ServerLink(server: server, online: server.isOnline(at: cluster.date), day: cluster.billingDay, dashboard: dashboard,
-                   style: .home(cards, grid: grid, sticker: sticker), rise: rise, path: $path)
-            .frame(maxWidth: .infinity)
+                   style: .home(cards, grid: grid, sticker: theme.design.skin == nil ? 0 : sticker),
+                   rise: rise, path: $path)
     }
 
     private func shortcuts(count: Int) -> some View {
