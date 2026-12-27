@@ -33,6 +33,8 @@ struct HomeView: View {
     var body: some View {
         let servers = results
         let grid = theme.design.layout == .grid && type < .xLarge && fitsColumns
+        // Keep a single ForEach when List first loads a saved two-column theme.
+        let leading = grid ? stride(from: 0, to: servers.count, by: 2).map { servers[$0] } : servers
         let rises = Dictionary(survey.elevated.map { ($0.server.id, $0) }, uniquingKeysWith: { first, _ in first })
         return List {
             if monitor.problem != nil {
@@ -57,31 +59,15 @@ struct HomeView: View {
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
             }
-            Group {
-                if grid {
-                    ForEach(servers.enumerated().filter { $0.offset.isMultiple(of: 2) }, id: \.element.id) { i, server in
-                        HStack(alignment: .top, spacing: 10) {
-                            card(server, grid: true, sticker: i, rise: rises[server.id])
-                                .frame(maxWidth: .infinity)
-                            if servers.indices.contains(i + 1) {
-                                let other = servers[i + 1]
-                                card(other, grid: true, sticker: i + 1, rise: rises[other.id])
-                                    .frame(maxWidth: .infinity)
-                            } else {
-                                Color.clear.frame(maxWidth: .infinity)
-                            }
-                        }
-                    }
-                } else {
-                    ForEach(servers.enumerated(), id: \.element.id) { i, server in
-                        card(server, grid: false, sticker: i, rise: rises[server.id])
-                    }
-                }
+            ForEach(leading.enumerated(), id: \.element.id) { row, server in
+                let index = grid ? row * 2 : row
+                let neighbor = grid && servers.indices.contains(index + 1) ? servers[index + 1] : nil
+                serverRow(server, neighbor: neighbor, grid: grid, index: index, rises: rises)
+                    .listRowInsets(.horizontal, 16)
+                    .listRowInsets(.vertical, theme.design.skin?.badge != nil ? 8 : (theme.compact ? 3 : 5))
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
             }
-            .listRowInsets(.horizontal, 16)
-            .listRowInsets(.vertical, theme.design.skin?.badge != nil ? 8 : (theme.compact ? 3 : 5))
-            .listRowSeparator(.hidden)
-            .listRowBackground(Color.clear)
         }
         .onGeometryChange(for: Bool.self) { $0.size.width >= 360 } action: { fitsColumns = $0 }
         .readingColors(theme.design.skin)
@@ -109,6 +95,25 @@ struct HomeView: View {
         .refreshable {
             await monitor.refresh()
             captureOrder()
+        }
+    }
+
+    @ViewBuilder
+    private func serverRow(_ first: Server, neighbor: Server?, grid: Bool, index: Int,
+                           rises: [String: LineSurvey.Line]) -> some View {
+        if grid {
+            HStack(alignment: .top, spacing: 10) {
+                card(first, grid: true, sticker: index, rise: rises[first.id])
+                    .frame(maxWidth: .infinity)
+                if let neighbor {
+                    card(neighbor, grid: true, sticker: index + 1, rise: rises[neighbor.id])
+                        .frame(maxWidth: .infinity)
+                } else {
+                    Color.clear.frame(maxWidth: .infinity)
+                }
+            }
+        } else {
+            card(first, grid: false, sticker: index, rise: rises[first.id])
         }
     }
 
