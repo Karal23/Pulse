@@ -1,6 +1,6 @@
 # Pulse · CF-Server-Monitor
 
-[首页](../../../README.md) · [指南](../../guide.md) · [Komari](../komari/) · [极简探针](../monitor/) · [Lite](../lite/) · [主题](../themes/)
+[首页](../../../README.md) · [指南](../../guide.md) · [Komari](../komari/) · [极简探针](../monitor/) · [Lite](../lite/) · [主题](../themes/) · [Nezha Zero](../nezha-zero/)
 
 Pulse 6.0.0 · [面板 2.8.8 Beta3](https://github.com/huilang-me/CF-Server-Monitor/blob/9e21fa8c9a804bb2332dcc8ef833cab4f23a2c6c/version.json) · iPhone 模拟器演示数据
 

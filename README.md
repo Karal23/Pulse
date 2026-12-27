@@ -1,16 +1,16 @@
 # Pulse
 
-Pulse 是一款原生服务器监控客户端。把 CF-Server-Monitor、Komari、极简探针和 [Lite](#lite) 接到一起，在总览里看哪台机器离线、流量还剩多少、哪台即将到期。点进一台服务器，可以把资源、网速和线路对齐到同一时刻回看。
+Pulse 是一款 iPhone 和 Android 原生服务器监控客户端。把 CF-Server-Monitor、Komari、极简探针、[Lite](#lite) 和 [Nezha Zero](#nezha-zero) 接到一起，在总览里看哪台机器离线、流量还剩多少、哪台即将到期。点进一台服务器，查看实时资源和网速，按面板提供的历史记录回看线路表现。
 
 **[下载 IPA 和 APK](https://github.com/Karal23/Pulse/releases/latest)** · [兼容性](#面板兼容性) · [截图](#界面预览) · [导入主题](#主题与布局) · [指南](docs/guide.md)
 
-**Pulse 7.0.1** 修复了 iPhone 上调整卡片顺序后「对比」页跳错位置的问题。iPhone 和 [Android](Android/README.md) 可使用同一份[主题包](#主题与布局)，升级时无需重新导入。
+**Pulse 7.1.0** 新增 Nezha Zero 只读监控，并修复 iPhone 上调整主题卡片顺序后「对比」页跳错位置的问题。iPhone 和 [Android](Android/README.md) 可使用同一份[主题包](#主题与布局)，升级时无需重新导入。
 
-![Pulse 汇总四个面板的在线状态、流量与到期时间，右侧打开面板切换菜单](docs/screenshots/multi-panel.webp)
+![Pulse 汇总五个面板的在线状态、流量与到期时间，右侧打开面板切换菜单](docs/screenshots/multi-panel.webp)
 
 ## 面板兼容性
 
-Pulse 直接访问面板 API。下表列出对接的**面板服务端版本**，服务器上的采集 Agent 另有版本号。前三项在 iPhone 版 6.0.0 实际连接验证过，Lite 从 7.0.0 起支持。
+Pulse 直接访问面板 API。下表列出对接的**面板服务端版本**，服务器上的采集 Agent 另有版本号。前三项在 iPhone 版 6.0.0 实际连接验证过，Lite 从 7.0.0 起支持。7.1.0 使用 Nezha Zero 官方服务端验证了默认接口及可选的 V1 兼容接口。
 
 | 面板 | 服务端版本 | 私有面板的访问方式 |
 | --- | --- | --- |
@@ -18,6 +18,7 @@ Pulse 直接访问面板 API。下表列出对接的**面板服务端版本**，
 | [Komari](https://github.com/komari-monitor/komari) | [1.7.0](https://github.com/komari-monitor/komari/releases/tag/1.7.0) | 账号密码，支持两步验证。也可用系统 API Key 查看 |
 | [极简探针](https://github.com/monitor-probe/monitor) | [v1.6.1](https://github.com/monitor-probe/monitor/releases/tag/v1.6.1) | 应急密码 |
 | [Lite](https://github.com/nuomiiiii/Lite) | [2.4.0](https://github.com/nuomiiiii/Lite/releases/tag/2.4.0) | 账号密码，支持两步验证。也可用系统 API Key 查看 |
+| [Nezha Zero](https://github.com/railzen/nezha-zero) | [v0.20.29](https://github.com/railzen/nezha-zero/releases/tag/v0.20.29) | 查看密码或 API Token。开启 V1 兼容接口并允许密码登录时也可用账号。仅查看 |
 
 CF 的实测环境基于上述版本做过定制，线上验证限于访客读取。版本号仅表示验证范围。**面板升级或二次开发可能改变接口**，影响登录、实时更新、历史记录或管理操作。反馈问题时请附上 Pulse 和面板的版本号，并隐去真实地址、账号和凭据。
 
@@ -33,11 +34,22 @@ CF 的实测环境基于上述版本做过定制，线上验证限于访客读�
 1. 输入自己的域名或 HTTPS 地址，保留反向代理的路径前缀。默认自动识别面板类型，也可[手动选择](docs/screenshots/connection.webp)。公开面板直接点「连接面板」，私有面板按上表选择身份。
 2. 在总览右上角点叠层图标添加或切换面板。选「全部面板」跨站查看，点服务器进入它所属面板的详情。管理时先切回单个面板，再用管理身份登录。
 
-**从 5.x 升级时**，保存多面板配置后，5.x 无法读取新版配置。[连接、切换与升级说明](docs/guide.md#开始使用)
+**回退到 7.0.0 前**，请先在新版移除本机保存的 Nezha Zero 连接。7.0.0 无法读取含新面板类型的列表。5.x 也无法读取多面板配置。[连接、切换与升级说明](docs/guide.md#添加和切换面板)
 
 ## 界面预览
 
-以下浅色与深色截图均来自 iPhone 模拟器，使用虚构面板和演示数据。点图放大，或进入各面板的完整图集。
+下方示例来自 iPhone 模拟器，使用虚构面板和演示数据。点图放大，或查看 [iPhone 与 Android 双端对照](docs/screenshots/platforms.webp)及 [Android 单机详情](docs/screenshots/nezha-zero/android.webp)。
+
+### Nezha Zero
+
+香港节点还有 **75 GB**，5 天后到期。从「线路」点开延迟升高的探测点，可对照同一台机器的多条曲线。最近 1、6、24 小时可切换，样本充足时显示中位数和 P95。[查看完整图集](docs/screenshots/nezha-zero/)
+
+<p align="center">
+  <img src="docs/screenshots/nezha-zero/overview.webp" width="400" alt="Nezha Zero 总览与单机实时资源、网速和三条线路">
+  <img src="docs/screenshots/nezha-zero/network.webp" width="400" alt="各台服务器的线路表现与选中探测点的延迟统计">
+</p>
+
+默认接口提供实时资源、累计收发和线路延迟记录。开启 V1 兼容接口、配置周期流量规则及套餐备注后，Pulse 还可显示规则余量和到期日。线路历史不含丢包率，拖动时资源与网速仍显示实时值。[接入说明](docs/guide.md#接入-nezha-zero)
 
 ### Lite
 
@@ -100,7 +112,7 @@ CF 的实测环境基于上述版本做过定制，线上验证限于访客读�
 - 监控数据直接来自你配置的面板。Pulse 在前台同步，优先使用 WebSocket，并合并重复历史请求。请求会计入面板所用服务的用量。[请求频率](docs/guide.md#请求频率)
 - iPhone 上每个面板的连接信息和访问凭据分别保存在本机钥匙串。Pulse 不保存管理员密码、应急密码或两步验证码。使用 Komari 或 Lite 系统 API Key 时，Pulse 只提供查看功能，密钥本身在服务端可能仍有写权限。[数据与隐私](docs/guide.md#数据与隐私)
 - 「全部面板」仅汇总成功读取的来源。同一台物理机上报到两个面板会计两次。流量按每台的计费规则计算，不同套餐的余额不能互相抵扣。[指标口径](docs/guide.md#指标口径)
-- 以管理身份登录单个面板后出现「管理」标签。保存设置和增删服务器会直接改动所连面板。可用功能与历史范围取决于面板配置和当前身份。[管理说明](docs/guide.md#管理)
+- CF、Komari、极简探针和 Lite 支持管理。以管理身份登录单个面板后出现「管理」标签。保存设置和增删服务器会直接改动所连面板。Nezha Zero 仅提供查看功能。[管理说明](docs/guide.md#管理)
 
 ## 从源码构建
 

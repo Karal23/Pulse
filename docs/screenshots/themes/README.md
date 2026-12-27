@@ -1,6 +1,6 @@
 # Pulse · 极光手帐
 
-[项目首页](../../../README.md) · [Lite 图集](../lite/) · [制作与分享主题](../../../Themes/README.md)
+[项目首页](../../../README.md) · [Lite 图集](../lite/) · [制作与分享主题](../../../Themes/README.md) · [Nezha Zero](../nezha-zero/)
 
 从 Pulse 7.0.0 起，这个手绘主题包在 iOS 与 Android 通用。以下是 iPhone 模拟器上的导入过程和应用效果，面板数据为虚构示例。
 

@@ -1,6 +1,6 @@
 # Pulse · Lite
 
-[首页](../../../README.md) · [CF](../cf-server-monitor/) · [Komari](../komari/) · [极简探针](../monitor/) · [主题与布局](../themes/)
+[首页](../../../README.md) · [CF](../cf-server-monitor/) · [Komari](../komari/) · [极简探针](../monitor/) · [主题与布局](../themes/) · [Nezha Zero](../nezha-zero/)
 
 7.0.0 · [Lite 2.4.0](https://github.com/nuomiiiii/Lite/releases/tag/2.4.0) · iPhone 模拟器演示数据
 
