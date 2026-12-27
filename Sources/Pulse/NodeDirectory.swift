@@ -138,7 +138,7 @@ struct NodeDirectory: View {
                 search = ""
                 captureOrder(request.section == .plans ? cluster.planOrder : nil)
                 self.request = nil
-                scroll(proxy, to: request.section)
+                scroll(proxy, to: request.section, in: sections)
             }
             .onChange(of: cluster.group) {
                 filter = .all
@@ -236,8 +236,9 @@ struct NodeDirectory: View {
         return section.rawValue
     }
 
-    private func scroll(_ proxy: ScrollViewProxy, to section: ComparisonSection) {
-        if section == .resources { proxy.scrollTo("filters", anchor: .top) }
+    private func scroll(_ proxy: ScrollViewProxy, to section: ComparisonSection, in sections: [ComparisonSection]) {
+        // Keep the filters in view only for the first section in the current layout.
+        if section == sections.first { proxy.scrollTo("filters", anchor: .top) }
         else { proxy.scrollTo(section, anchor: .top) }
     }
 
@@ -251,7 +252,7 @@ struct NodeDirectory: View {
                         ForEach(sections, id: \.self) { section in
                             Button(title(section)) {
                                 expanded.insert(section)
-                                withAnimation(animation) { scroll(proxy, to: section) }
+                                withAnimation(animation) { scroll(proxy, to: section, in: sections) }
                             }
                                 .accessibilityIdentifier("jump-" + section.rawValue)
                         }

@@ -83,7 +83,7 @@ final class PreviewProtocol: URLProtocol {
         case "offline.test": code = 503
         case "pulse.test", "private.test", "gate.test", "turnstile.test", "revoke.test",
              "quiet.test", "slow.test", "live.test", "healthy.test", "fleet.test", "forty.test",
-             "outage.test", "sparse.test", "one.test", "change.test", "compare.test", "dates.test":
+             "outage.test", "sparse.test", "one.test", "change.test", "compare.test", "dates.test", "hidden-plans.test":
             code = 200
             let dashboard = Self.dashboard(now, host: host)
             if url.path.hasSuffix("/api/servers") {
@@ -214,6 +214,9 @@ final class PreviewProtocol: URLProtocol {
         }
         if host == "one.test" { return ["servers": Array(servers.prefix(1))] }
         if host == "dates.test" { return ["servers": servers, "sysConfig": ["show_tf": false]] }
+        if host == "hidden-plans.test" {
+            return ["servers": servers, "sysConfig": ["show_tf": false, "show_expire": false]]
+        }
         if host == "compare.test" {
             // Six healthy machines with different billing units, long dates and small network shares.
             var rows = Array(servers.prefix(6))

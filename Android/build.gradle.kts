@@ -12,8 +12,8 @@ android {
         applicationId = "cc.pulsemonitor.pulse"
         minSdk = 28
         targetSdk = 36
-        versionCode = 15
-        versionName = "7.0.0"
+        versionCode = 16
+        versionName = "7.0.1"
         manifestPlaceholders["pulseLabel"] = "Pulse"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

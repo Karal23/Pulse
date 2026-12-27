@@ -1,10 +1,10 @@
 # Pulse
 
-Pulse 是一款原生服务器监控客户端。把 CF-Server-Monitor、Komari、极简探针和 Lite 接到一起，在总览里看哪台机器离线、流量还剩多少、哪台即将到期。点进一台服务器，可以把资源、网速和线路对齐到同一时刻回看。
+Pulse 是一款原生服务器监控客户端。把 CF-Server-Monitor、Komari、极简探针和 [Lite](#lite) 接到一起，在总览里看哪台机器离线、流量还剩多少、哪台即将到期。点进一台服务器，可以把资源、网速和线路对齐到同一时刻回看。
 
 **[下载 IPA 和 APK](https://github.com/Karal23/Pulse/releases/latest)** · [兼容性](#面板兼容性) · [截图](#界面预览) · [导入主题](#主题与布局) · [指南](docs/guide.md)
 
-**Pulse 7.0.0** 带来 [Android 原生客户端](Android/README.md)、[Lite 支持](#lite)和[自定义主题](#主题与布局)。iPhone 和 Android 可以导入同一个主题包。
+**Pulse 7.0.1** 修复了 iPhone 上调整卡片顺序后「对比」页跳错位置的问题。iPhone 和 [Android](Android/README.md) 可使用同一份[主题包](#主题与布局)，升级时无需重新导入。
 
 ![Pulse 汇总四个面板的在线状态、流量与到期时间，右侧打开面板切换菜单](docs/screenshots/multi-panel.webp)
 

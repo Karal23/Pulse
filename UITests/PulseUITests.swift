@@ -794,6 +794,46 @@ final class PulseUITests: XCTestCase {
         removePanel()
     }
 
+    func testComparisonJumpsFollowThemeOrder() {
+        func useTheme(_ name: String) {
+            waitFor("welcomeAppearance").tap()
+            waitFor("themeMenu").tap()
+            if !waitFor("theme-" + name).isSelected { waitFor("themeUse-" + name).tap() }
+            waitFor("themeClose").tap()
+        }
+
+        func checkResources() {
+            let title = waitFor("table-资源")
+            XCTAssertGreaterThan(title.frame.minY, waitFor("compareSections").frame.maxY)
+            XCTAssertLessThan(title.frame.maxY, app.frame.midY)
+            XCTAssertTrue(waitFor("capacity-CPU").isHittable)
+        }
+
+        launchUnconfigured()
+        useTheme("青屿") // Plans precede resources.
+        enter("pulse.test", into: "address")
+        waitFor("connect").tap()
+        waitFor("allNodes").tap()
+        checkResources()
+        section("流量与到期")
+        XCTAssertTrue(waitFor("全部").isHittable)
+        XCTAssertTrue(waitFor("table-plan").isHittable)
+        section("资源")
+        checkResources()
+        removePanel()
+
+        // When the panel hides both plan columns, resources become the first visible section.
+        enter("hidden-plans.test", into: "address")
+        waitFor("connect").tap()
+        waitFor("homeTraffic").tap()
+        waitFor("table-network")
+        section("资源")
+        checkResources()
+        XCTAssertTrue(waitFor("全部").isHittable)
+        removePanel()
+        useTheme("Pulse")
+    }
+
     func testCapacityAndActivity() {
         launchUnconfigured()
         enter("fleet.test", into: "address")
