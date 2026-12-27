@@ -3,35 +3,43 @@ import SwiftUI
 import PulseCore
 
 struct RepositoryField: View {
-    let apply: (PulseTheme) throws -> Void
+    let receive: (PulseTheme) throws -> Void
     @Binding var busy: Bool
     @State private var address = ""
     @State private var files = [ThemeRepository.Choice]()
     @State private var error: String?
     @State private var task: Task<Void, Never>?
     @FocusState private var focused: Bool
+    @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Image(systemName: "link").foregroundStyle(.secondary).accessibilityHidden(true)
-                TextField("GitHub 仓库地址", text: $address)
-                    .textContentType(.URL).keyboardType(.URL)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    .accessibilityLabel("GitHub 仓库地址").accessibilityIdentifier("themeRepository")
-                    .focused($focused).submitLabel(.go).onSubmit { load() }
-                    .onChange(of: address) { error = nil }
-                    .disabled(busy)
-                if busy {
-                    ProgressView()
-                    Button("取消") { task?.cancel() }
-                        .buttonStyle(.bordered)
-                        .accessibilityIdentifier("themeCancel")
-                } else {
-                    Button("导入") { load() }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        .accessibilityIdentifier("themeFetch")
+            let layout = type.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 8))
+                : AnyLayout(HStackLayout(spacing: 8))
+            layout {
+                HStack(spacing: 8) {
+                    Image(systemName: "link").foregroundStyle(.secondary).accessibilityHidden(true)
+                    TextField("GitHub 仓库地址", text: $address)
+                        .textContentType(.URL).keyboardType(.URL)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .accessibilityLabel("GitHub 仓库地址").accessibilityIdentifier("themeRepository")
+                        .focused($focused).submitLabel(.go).onSubmit { load() }
+                        .onChange(of: address) { error = nil }
+                        .disabled(busy)
+                }
+                HStack(spacing: 8) {
+                    if let task {
+                        ProgressView()
+                        Button("取消") { task.cancel() }
+                            .buttonStyle(.bordered)
+                            .accessibilityIdentifier("themeCancel")
+                    } else {
+                        Button("导入") { load() }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(busy || address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            .accessibilityIdentifier("themeFetch")
+                    }
                 }
             }
             .padding(.leading, 15).padding(.trailing, 8).padding(.vertical, 8)
@@ -64,7 +72,7 @@ struct RepositoryField: View {
                 switch result {
                 case .choices(let choices): files = choices
                 case .theme(let selected):
-                    try apply(selected)
+                    try receive(selected)
                     address = ""
                 }
             } catch is CancellationError {
@@ -85,14 +93,29 @@ struct ThemeDisplay: View {
         Group {
             switch page {
             case .home:
-                ViewThatFits(in: .horizontal) {
-                    if theme.design.layout == .grid && type < .xLarge {
-                        HStack(spacing: 10) {
-                            sampleCard(grid: true)
-                            sampleCard(grid: true, second: true)
-                        }.frame(minWidth: 328)
+                VStack(spacing: 10) {
+                    if let banner = theme.design.skin?.header, type < .xxLarge {
+                        HStack(spacing: 8) {
+                            Circle().fill(Color.ocean).frame(width: 10, height: 10)
+                            Text("6 台全部在线")
+                                .font(theme.letter(.headline, size: 21, relativeTo: .headline))
+                                .marked(theme.design.skin, color: 1)
+                                .lineLimit(1).minimumScaleFactor(0.8)
+                            Spacer(minLength: 0)
+                            ThemeIllustration(drawing: banner, live: true)
+                                .frame(width: 106, height: 54)
+                        }
+                        .padding(.horizontal, 10)
                     }
-                    sampleCard(grid: false)
+                    ViewThatFits(in: .horizontal) {
+                        if theme.design.layout == .grid && type < .xLarge {
+                            HStack(spacing: 10) {
+                                sampleCard(grid: true)
+                                sampleCard(grid: true, second: true)
+                            }.frame(minWidth: 328)
+                        }
+                        sampleCard(grid: false)
+                    }
                 }
             case .comparison:
                 VStack(spacing: 6) {
@@ -103,7 +126,7 @@ struct ThemeDisplay: View {
                     .font(.footnote).foregroundStyle(.secondary)
                     summary("华东", [71, 65, 38])
                     Divider()
-                    summary("上海", [16, 42, 51])
+                    summary("沪港", [16, 42, 51])
                 }
                 .padding().readingSurface()
             case .detail:

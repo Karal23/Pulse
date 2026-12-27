@@ -142,16 +142,27 @@ internal class PulseModel(app: Application) : AndroidViewModel(app) {
     var presets by mutableStateOf<List<ThemeLayout>>(emptyList())
         private set
 
-    var recent by mutableStateOf<List<ThemeLayout>>(emptyList())
-        private set
+    // The library can outgrow the former queue of eight recent themes. Only
+    // decode it when the user opens the library, never on the startup path.
+    suspend fun savedThemes(): List<ThemeLayout> =
+        withContext(Dispatchers.IO) {
+            val raw = preferences.getString("recent", null) ?: return@withContext emptyList()
+            val entries = runCatching { JSONArray(raw) }.getOrDefault(JSONArray())
+            (0 until entries.length()).mapNotNull { index ->
+                runCatching { ThemeLayout.read(entries.getString(index)) }.getOrNull()
+            }
+        }
+
+    suspend fun saveThemes(items: List<ThemeLayout>) {
+        val json =
+            withContext(Dispatchers.Default) {
+                JSONArray(items.map { it.document() }).toString()
+            }
+        preferences.edit().putString("recent", json).apply()
+    }
 
     fun applyTheme(layout: ThemeLayout) {
-        val edit = preferences.edit().putString("layout", layout.document())
-        if (layout !in presets) {
-            recent = listOf(layout) + recent.filterNot { it.name == layout.name }.take(7)
-            edit.putString("recent", JSONArray(recent.map { it.document() }).toString())
-        }
-        edit.apply()
+        preferences.edit().putString("layout", layout.document()).apply()
         theme = layout
     }
 
@@ -185,16 +196,6 @@ internal class PulseModel(app: Application) : AndroidViewModel(app) {
                 val response = perform("restore") ?: return@launch
                 accents = response.rows("accents")
                 presets = response.rows("presets").map(::ThemeLayout)
-                preferences.getString("recent", null)?.let { cache ->
-                    recent =
-                        withContext(Dispatchers.IO) {
-                            val entries = runCatching { JSONArray(cache) }.getOrDefault(JSONArray())
-                            (0 until minOf(8, entries.length())).mapNotNull { index ->
-                                runCatching { ThemeLayout.read(entries.getString(index)) }
-                                    .getOrNull()
-                            }
-                        }
-                }
                 preferences.getString("layout", null)?.let { saved ->
                     theme =
                         withContext(Dispatchers.IO) {

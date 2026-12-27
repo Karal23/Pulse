@@ -51,7 +51,7 @@ struct ConnectionView: View {
             if submitting { await connect() }
         }
         .sheet(isPresented: $showingTheme) {
-            NavigationStack { ThemeEditor(theme: theme, modal: true) }
+            NavigationStack { ThemeLibraryView(modal: true) }
                 .preferredColorScheme(scheme)
         }
         .sheet(item: $login) { target in

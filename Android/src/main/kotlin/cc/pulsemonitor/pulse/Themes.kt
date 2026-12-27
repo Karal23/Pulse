@@ -2,9 +2,6 @@ package cc.pulsemonitor.pulse
 
 import android.content.ContentResolver
 import android.net.Uri
-import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
@@ -19,12 +16,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.*
-import kotlinx.coroutines.*
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -138,448 +134,298 @@ internal data class ThemeLayout(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ThemePage(model: PulseModel, close: () -> Unit) {
-    BackHandler { close() }
+internal fun ThemeEditor(
+    model: PulseModel,
+    original: ThemeLayout,
+    busy: Boolean,
+    back: () -> Unit,
+    commit: (ThemeLayout, Boolean) -> Unit,
+) {
     val p = ink
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val resolver = context.contentResolver
-    var draft by remember { mutableStateOf(model.theme) }
+    val tint = p.accent
+    var draft by remember { mutableStateOf(original) }
     var tab by remember { mutableIntStateOf(0) }
-    var notice by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    var previous by remember { mutableStateOf<ThemeLayout?>(null) }
-    var customizing by remember { mutableStateOf(false) }
-    var library by remember { mutableStateOf(false) }
-    fun process(action: suspend () -> Unit) {
-        scope.launch {
-            busy = true
-            try {
-                action()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: IllegalArgumentException) {
-                notice = e.message ?: "主题格式有误。"
-            } catch (_: Exception) {
-                notice = "无法读写主题文件。请选择有效的 Pulse 主题。"
-            } finally {
-                busy = false
+    var previewDark by remember { mutableStateOf(p.dark) }
+    val copy = original == model.theme || original in model.presets || draft.name != original.name
+    val scroll = rememberScrollState()
+    LaunchedEffect(tab) { if (scroll.value != 0) scroll.animateScrollTo(0) }
+
+    @Composable
+    fun Preview() {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Symbol("pencil", 17, p.muted)
+                BasicTextField(
+                    draft.name,
+                    { draft = draft.copy(name = it) },
+                    Modifier.weight(1f).semantics { contentDescription = "主题名称" },
+                    singleLine = true,
+                    cursorBrush = SolidColor(tint),
+                    textStyle = TextStyle(fontSize = 17.sp, fontWeight = semi, color = p.text),
+                    decorationBox = { text ->
+                        Box {
+                            if (draft.name.isEmpty()) Label("主题名称", 17, p.muted, semi)
+                            text()
+                        }
+                    },
+                )
+                if (draft != original)
+                    Label(
+                        if (copy) "存为副本" else "保存",
+                        15,
+                        tint,
+                        medium,
+                        Modifier.press(!busy) { commit(draft, false) }.padding(vertical = 12.dp),
+                    )
+                PanelButton(
+                    if (previewDark) "sun" else "moon",
+                    if (previewDark) "预览浅色" else "预览深色",
+                    tint,
+                    20,
+                ) {
+                    previewDark = !previewDark
+                }
             }
+            Segments(listOf("总览", "对比", "单机"), tab) { tab = it }
+            ThemeDisplay(draft, tab, previewDark)
         }
     }
-    val open =
-        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            if (uri != null)
-                process {
-                    draft = withContext(Dispatchers.IO) { ThemeLayout.fromFile(resolver, uri) }
-                }
-        }
-    val export =
-        rememberLauncherForActivityResult(
-            ActivityResultContracts.CreateDocument("application/vnd.pulsemonitor.theme")
-        ) { uri ->
-            if (uri != null)
-                process {
-                    val content = draft.document()
-                    withContext(Dispatchers.IO) {
-                        val checked = ThemeLayout.read(content)
-                        checkNotNull(resolver.openOutputStream(uri, "wt")).use {
-                            it.write(checked.document().toByteArray())
-                        }
-                    }
-                    notice = "主题已导出。"
-                }
-        }
-    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 9.dp).height(46.dp)) {
-            Box(Modifier.glass().align(Alignment.CenterStart)) {
-                PanelButton("back", "返回", action = close)
-            }
-            Label("主题与布局", 17, p.text, semi, Modifier.align(Alignment.Center))
+
+    Column(Modifier.fillMaxSize()) {
+        ThemeHeader("预览与调整", back) {
             Label(
                 if (draft == model.theme) "完成" else "应用",
                 16,
-                p.accent,
+                if (p.dark) Color.Black else Color.White,
                 semi,
-                Modifier.align(Alignment.CenterEnd)
-                    .glass()
-                    .press(!busy) {
-                        process {
-                            val content = draft.document()
-                            val theme = withContext(Dispatchers.IO) { ThemeLayout.read(content) }
-                            model.applyTheme(theme)
-                            close()
-                        }
-                    }
+                Modifier.clip(capsule)
+                    .background(tint)
+                    .press(!busy) { commit(draft, true) }
                     .padding(horizontal = 16.dp, vertical = 12.dp),
             )
         }
-        Column(
-            Modifier.verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp)
-                .padding(top = 12.dp, bottom = 36.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            val tint = draft.tint(p.dark)
-            val applied = !customizing && previous != null && draft == model.theme
-            Row(
-                Modifier.heightIn(min = 40.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Box(
-                    Modifier.size(16.dp).background(tint, capsule),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (applied) Symbol("check", 12, p.page)
-                }
-                if (customizing) {
-                    BasicTextField(
-                        draft.name,
-                        { draft = draft.copy(name = it) },
-                        Modifier.weight(1f).semantics { contentDescription = "主题名称" },
-                        singleLine = true,
-                        cursorBrush = SolidColor(tint),
-                        textStyle = TextStyle(fontSize = 21.sp, fontWeight = bold, color = p.text),
-                        decorationBox = { text ->
-                            Box {
-                                if (draft.name.isEmpty()) Label("主题名称", 21, p.muted, bold)
-                                text()
-                            }
-                        },
-                    )
-                    Label(
-                        "收起",
-                        16,
-                        tint,
-                        medium,
-                        Modifier.press { customizing = false }.padding(6.dp),
-                    )
-                } else {
-                    val title =
-                        if (applied)
-                            Modifier.clearAndSetSemantics {
-                                contentDescription = "已应用「${draft.name}」"
-                                liveRegion = LiveRegionMode.Polite
-                            }
-                        else Modifier
-                    Label(draft.name, 21, p.text, bold, Modifier.weight(1f).then(title))
-                    val undo = previous
-                    if (undo != null && draft == model.theme) {
-                        Label(
-                            "撤销导入",
-                            15,
-                            tint,
-                            medium,
-                            Modifier.press(!busy) {
-                                    model.applyTheme(undo)
-                                    draft = undo
-                                    previous = null
-                                }
-                                .padding(vertical = 6.dp),
-                        )
-                    } else Label(if (draft == model.theme) "使用中" else "预览", 14, p.muted)
-                }
-            }
-            if (customizing) {
-                Segments(listOf("总览", "对比", "单机"), tab) { tab = it }
-            } else {
-                RepositoryField(tint, busy, { busy = it }) { selected ->
-                    previous = model.theme
-                    model.applyTheme(selected)
-                    draft = selected
-                    customizing = false
-                    tab = 0
-                }
-            }
-            ThemeDisplay(draft, if (customizing) tab else 0)
-            if (!customizing) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    model.presets.forEach { preset ->
-                        val active = preset == draft
-                        Column(
-                            Modifier.weight(1f)
-                                .clip(RoundedCornerShape(19.dp))
-                                .background(p.card)
-                                .border(
-                                    if (active) 2.dp else .6.dp,
-                                    if (active) tint else p.stroke,
-                                    RoundedCornerShape(19.dp),
-                                )
-                                .press(!busy) { draft = preset }
-                                .padding(vertical = 10.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Box(
-                                Modifier.size(32.dp)
-                                    .background(
-                                        Brush.linearGradient(
-                                            listOf(preset.tint(false), preset.tint(true))
-                                        ),
-                                        capsule,
-                                    )
-                            )
-                            Label(preset.name, 15, p.text, medium)
-                        }
-                    }
-                }
-            }
-            if (customizing) {
-                ThemeControls(draft.style, tab) { draft = draft.copy(style = it) }
-                val labels =
-                    when (tab) {
-                        0 -> homeSections
-                        1 -> sections
-                        else -> detailSections
-                    }
-                val order =
-                    when (tab) {
-                        0 -> draft.home
-                        1 -> draft.comparison
-                        else -> draft.detail
-                    }
-                fun update(keys: List<String>) {
-                    draft =
-                        when (tab) {
-                            0 -> draft.copy(home = keys)
-                            1 -> draft.copy(comparison = keys)
-                            else -> draft.copy(detail = keys)
-                        }
+        BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+            val pinned = maxHeight > 600.dp && LocalDensity.current.fontScale < 1.25f
+            Column(Modifier.fillMaxSize()) {
+                if (pinned) {
+                    Preview()
+                    Spacer(Modifier.height(14.dp))
                 }
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(if (draft.compact) 6.dp else 11.dp)
+                    Modifier.verticalScroll(scroll).padding(bottom = 28.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    for ((i, key) in order.withIndex()) {
-                        key(key) {
-                            Row(
-                                Modifier.fillMaxWidth()
-                                    .clip(RoundedCornerShape(draft.radius.dp))
-                                    .background(p.card)
-                                    .padding(
-                                        start = 15.dp,
-                                        end = 6.dp,
-                                        top = if (draft.compact) 4.dp else 10.dp,
-                                        bottom = if (draft.compact) 4.dp else 10.dp,
-                                    ),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                val title = labels.getValue(key)
-                                Symbol(
-                                    when (key) {
-                                        "status" -> "home"
-                                        "plans",
-                                        "plan" -> "calendar"
-                                        "machine",
-                                        "resources" -> "cpu"
-                                        "lines" -> "lines"
-                                        else -> "transfer"
-                                    },
-                                    19,
-                                    tint,
-                                )
-                                Column(Modifier.weight(1f)) {
-                                    Label(title, 16, p.text, semi)
-                                    Label(
-                                        when (key) {
-                                            "status" -> "6 台全部在线"
-                                            "plans",
-                                            "plan" -> "630 GB · 3 天后到期"
-                                            "resources" -> "CPU 14% · 内存 36%"
-                                            "machine" -> "8 核 · 16 GB"
-                                            "lines" -> "28 ms · 0% 丢包"
-                                            else -> "↓ 628 KB/s · ↑ 6 MB/s"
-                                        },
-                                        12,
-                                        p.muted,
-                                    )
-                                }
-                                if (tab == 0 && key != "status")
-                                    PanelButton("close", "隐藏" + title, p.muted, 17) {
-                                        update(order - key)
-                                    }
-                                if (i > 0)
-                                    PanelButton("upSmall", "上移" + title, tint, 19) {
-                                        update(
-                                            order.toMutableList().apply { add(i - 1, removeAt(i)) }
-                                        )
-                                    }
-                                if (i < order.lastIndex)
-                                    PanelButton("downSmall", "下移" + title, tint, 19) {
-                                        update(
-                                            order.toMutableList().apply { add(i + 1, removeAt(i)) }
-                                        )
-                                    }
+                    if (!pinned) Preview()
+                    ThemeControls(draft.style, tab) { draft = draft.copy(style = it) }
+                    val labels =
+                        when (tab) {
+                            0 -> homeSections
+                            1 -> sections
+                            else -> detailSections
+                        }
+                    val order =
+                        when (tab) {
+                            0 -> draft.home
+                            1 -> draft.comparison
+                            else -> draft.detail
+                        }
+                    fun update(keys: List<String>) {
+                        draft =
+                            when (tab) {
+                                0 -> draft.copy(home = keys)
+                                1 -> draft.copy(comparison = keys)
+                                else -> draft.copy(detail = keys)
                             }
-                        }
                     }
-                    if (tab == 0)
-                        for (key in homeSections.keys - order.toSet()) {
-                            Label(
-                                "＋  " + homeSections[key],
-                                15,
-                                tint,
-                                modifier = Modifier.press { update(order + key) }.padding(12.dp),
-                            )
-                        }
-                }
-                MaterialControls(draft.style) { draft = draft.copy(style = it) }
-                Tile {
-                    Row(
-                        Modifier.fillMaxWidth()
-                            .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                    Column(
+                        verticalArrangement =
+                            Arrangement.spacedBy(if (draft.compact) 6.dp else 11.dp)
                     ) {
-                        Label("强调色", 16, p.text, modifier = Modifier.weight(1f))
-                        model.accents.forEach { pair ->
-                            val light = pair.str("light")
-                            val dark = pair.str("dark")
-                            val on = draft.light == light && draft.dark == dark
-                            Box(
-                                Modifier.size(44.dp)
-                                    .semantics {
-                                        selected = on
-                                        contentDescription = pair.str("name")
-                                    }
-                                    .press { draft = draft.copy(light = light, dark = dark) },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Box(
-                                    Modifier.size(26.dp)
-                                        .background(
-                                            Color(
-                                                android.graphics.Color.parseColor(
-                                                    if (p.dark) dark else light
-                                                )
-                                            ),
-                                            capsule,
-                                        )
-                                )
-                                if (on)
-                                    Symbol("check", 16, if (p.dark) Color.Black else Color.White)
-                            }
-                        }
-                    }
-                    Rule(16)
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Label("紧凑排列", 16, p.text, modifier = Modifier.weight(1f))
-                        PulseToggle(draft.compact, tint, "紧凑排列") {
-                            draft = draft.copy(compact = it)
-                        }
-                    }
-                    Rule(16)
-                    Row(
-                        Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(15.dp),
-                    ) {
-                        Label("圆角", 16)
-                        Slider(
-                            draft.radius.toFloat(),
-                            { draft = draft.copy(radius = it.toInt()) },
-                            Modifier.weight(1f).semantics { contentDescription = "圆角" },
-                            valueRange = 12f..30f,
-                            steps = 17,
-                            thumb = {
-                                Box(
-                                    Modifier.size(34.dp, 24.dp)
-                                        .shadow(4.dp, capsule)
-                                        .background(Color.White, capsule)
-                                )
-                            },
-                            track = {
-                                Box(
+                        for ((i, key) in order.withIndex()) {
+                            key(key) {
+                                Row(
                                     Modifier.fillMaxWidth()
-                                        .height(5.dp)
-                                        .background(p.stroke, capsule)
+                                        .clip(RoundedCornerShape(draft.radius.dp))
+                                        .background(p.card)
+                                        .padding(
+                                            start = 15.dp,
+                                            end = 6.dp,
+                                            top = if (draft.compact) 4.dp else 10.dp,
+                                            bottom = if (draft.compact) 4.dp else 10.dp,
+                                        ),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    val title = labels.getValue(key)
+                                    Symbol(
+                                        when (key) {
+                                            "status" -> "home"
+                                            "plans",
+                                            "plan" -> "calendar"
+                                            "machine",
+                                            "resources" -> "cpu"
+                                            "lines" -> "lines"
+                                            else -> "transfer"
+                                        },
+                                        19,
+                                        tint,
+                                    )
+                                    Column(Modifier.weight(1f)) {
+                                        Label(title, 16, p.text, semi)
+                                        Label(
+                                            when (key) {
+                                                "status" -> "6 台全部在线"
+                                                "plans",
+                                                "plan" -> "630 GB · 3 天后到期"
+                                                "resources" -> "CPU 14% · 内存 36%"
+                                                "machine" -> "8 核 · 16 GB"
+                                                "lines" -> "28 ms · 0% 丢包"
+                                                else -> "↓ 628 KB/s · ↑ 6 MB/s"
+                                            },
+                                            12,
+                                            p.muted,
+                                        )
+                                    }
+                                    if (tab == 0 && key != "status")
+                                        PanelButton("close", "隐藏" + title, p.muted, 17) {
+                                            update(order - key)
+                                        }
+                                    if (i > 0)
+                                        PanelButton("upSmall", "上移" + title, tint, 19) {
+                                            update(
+                                                order.toMutableList().apply {
+                                                    add(i - 1, removeAt(i))
+                                                }
+                                            )
+                                        }
+                                    if (i < order.lastIndex)
+                                        PanelButton("downSmall", "下移" + title, tint, 19) {
+                                            update(
+                                                order.toMutableList().apply {
+                                                    add(i + 1, removeAt(i))
+                                                }
+                                            )
+                                        }
+                                }
+                            }
+                        }
+                        if (tab == 0)
+                            for (key in homeSections.keys - order.toSet()) {
+                                Label(
+                                    "＋  " + homeSections[key],
+                                    15,
+                                    tint,
+                                    modifier =
+                                        Modifier.press { update(order + key) }.padding(12.dp),
+                                )
+                            }
+                    }
+                    MaterialControls(draft.style) { draft = draft.copy(style = it) }
+                    Tile {
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Label("强调色", 16, p.text, modifier = Modifier.weight(1f))
+                            model.accents.forEach { pair ->
+                                val light = pair.str("light")
+                                val dark = pair.str("dark")
+                                val on = draft.light == light && draft.dark == dark
+                                Box(
+                                    Modifier.size(44.dp)
+                                        .semantics {
+                                            selected = on
+                                            contentDescription = pair.str("name")
+                                        }
+                                        .press { draft = draft.copy(light = light, dark = dark) },
+                                    contentAlignment = Alignment.Center,
                                 ) {
                                     Box(
-                                        Modifier.fillMaxWidth((draft.radius - 12f) / 18f)
-                                            .fillMaxHeight()
-                                            .background(tint, capsule)
+                                        Modifier.size(26.dp)
+                                            .background(
+                                                Color(
+                                                    android.graphics.Color.parseColor(
+                                                        if (p.dark) dark else light
+                                                    )
+                                                ),
+                                                capsule,
+                                            )
                                     )
+                                    if (on)
+                                        Symbol(
+                                            "check",
+                                            16,
+                                            if (p.dark) Color.Black else Color.White,
+                                        )
                                 }
-                            },
-                        )
-                        Label(draft.radius.toString(), 15, p.muted)
-                    }
-                }
-            }
-            Row(
-                Modifier.fillMaxWidth().clip(capsule).background(p.card),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (model.recent.isNotEmpty()) {
-                    Box(Modifier.weight(1f)) {
-                        Label(
-                            "我的主题",
-                            16,
-                            tint,
-                            medium,
-                            Modifier.fillMaxWidth()
-                                .press(!busy) { library = true }
-                                .padding(vertical = 14.dp),
-                            align = TextAlign.Center,
-                        )
-                        Dropdown(library, { library = false }, model.recent.map { it.name }) {
-                            draft = model.recent[it]
+                            }
+                        }
+                        Rule(16)
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Label("紧凑排列", 16, p.text, modifier = Modifier.weight(1f))
+                            PulseToggle(draft.compact, tint, "紧凑排列") {
+                                draft = draft.copy(compact = it)
+                            }
+                        }
+                        Rule(16)
+                        Row(
+                            Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(15.dp),
+                        ) {
+                            Label("圆角", 16)
+                            Slider(
+                                draft.radius.toFloat(),
+                                { draft = draft.copy(radius = it.toInt()) },
+                                Modifier.weight(1f).semantics { contentDescription = "圆角" },
+                                valueRange = 12f..30f,
+                                steps = 17,
+                                thumb = {
+                                    Box(
+                                        Modifier.size(34.dp, 24.dp)
+                                            .shadow(4.dp, capsule)
+                                            .background(Color.White, capsule)
+                                    )
+                                },
+                                track = {
+                                    Box(
+                                        Modifier.fillMaxWidth()
+                                            .height(5.dp)
+                                            .background(p.stroke, capsule)
+                                    ) {
+                                        Box(
+                                            Modifier.fillMaxWidth((draft.radius - 12f) / 18f)
+                                                .fillMaxHeight()
+                                                .background(tint, capsule)
+                                        )
+                                    }
+                                },
+                            )
+                            Label(draft.radius.toString(), 15, p.muted)
                         }
                     }
-                    Box(Modifier.width(1.dp).height(22.dp).background(p.stroke))
+                    Label(
+                        "还原更改",
+                        16,
+                        if (original == draft) p.muted else tint,
+                        medium,
+                        Modifier.fillMaxWidth()
+                            .press(original != draft) { draft = original }
+                            .padding(vertical = 12.dp),
+                        align = TextAlign.Center,
+                    )
                 }
-                Label(
-                    "本地文件",
-                    16,
-                    tint,
-                    medium,
-                    Modifier.weight(1f)
-                        .press(!busy) { open.launch(arrayOf("*/*")) }
-                        .padding(vertical = 14.dp),
-                    align = TextAlign.Center,
-                )
-                Box(Modifier.width(1.dp).height(22.dp).background(p.stroke))
-                Label(
-                    "导出主题",
-                    16,
-                    tint,
-                    medium,
-                    Modifier.weight(1f)
-                        .press(!busy) { export.launch("Pulse-${draft.name}.pulsetheme") }
-                        .padding(vertical = 14.dp),
-                    align = TextAlign.Center,
-                )
             }
-            if (!customizing) {
-                Row(
-                    Modifier.fillMaxWidth().press(!busy) { customizing = true }.padding(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Label("自定义", 17, tint, semi, Modifier.weight(1f))
-                    Symbol("chevron", 17, p.text)
-                }
-                return@Column
-            }
-            Label(
-                "恢复默认",
-                16,
-                p.accent,
-                medium,
-                Modifier.fillMaxWidth().press { draft = ThemeLayout() }.padding(vertical = 10.dp),
-                align = TextAlign.Center,
-            )
         }
     }
-    if (notice.isNotEmpty())
-        AlertDialog(
-            onDismissRequest = { notice = "" },
-            title = { Label("主题与布局", 17, weight = semi) },
-            text = { Label(notice, maxLines = 6) },
-            confirmButton = { TextButton({ notice = "" }) { Text("好") } },
-        )
 }
 
 @Composable

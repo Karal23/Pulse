@@ -22,7 +22,7 @@ internal fun RepositoryField(
     tint: Color,
     busy: Boolean,
     processing: (Boolean) -> Unit,
-    apply: (ThemeLayout) -> Unit,
+    receive: suspend (ThemeLayout) -> Unit,
 ) {
     val p = ink
     val scope = rememberCoroutineScope()
@@ -49,7 +49,7 @@ internal fun RepositoryField(
                     result.has("choices") -> options = result.rows("choices")
                     else -> {
                         val theme = ThemeLayout(result)
-                        apply(theme)
+                        receive(theme)
                         address = ""
                     }
                 }
@@ -167,10 +167,10 @@ private fun sample(second: Boolean): RowData =
     }
 
 @Composable
-internal fun ThemeDisplay(theme: ThemeLayout, tab: Int) {
+internal fun ThemeDisplay(theme: ThemeLayout, tab: Int, dark: Boolean) {
     val first = remember { sample(false) }
     val second = remember { sample(true) }
-    PulseAppearance(ink.dark, theme) {
+    PulseAppearance(dark, theme) {
         val p = ink
         Box(
             Modifier.fillMaxWidth()
@@ -181,16 +181,47 @@ internal fun ThemeDisplay(theme: ThemeLayout, tab: Int) {
             BoxWithConstraints(Modifier.padding(8.dp).fillMaxWidth()) {
                 when (tab) {
                     0 ->
-                        if (
-                            theme.style.layout == "grid" &&
-                                maxWidth >= 328.dp &&
-                                LocalDensity.current.fontScale < 1.12f
-                        ) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                InstrumentTile(first, null, true, Modifier.weight(1f))
-                                InstrumentTile(second, null, true, Modifier.weight(1f), sticker = 1)
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            val banner = p.skin?.header
+                            if (banner != null && LocalDensity.current.fontScale < 1.18f) {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(horizontal = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Spacer(Modifier.size(10.dp).background(p.ocean, capsule))
+                                    Label(
+                                        "6 台全部在线",
+                                        17,
+                                        p.text,
+                                        semi,
+                                        Modifier.marked(1),
+                                        lettering = 21,
+                                    )
+                                    Spacer(Modifier.weight(1f))
+                                    ThemeIllustration(
+                                        banner,
+                                        Modifier.sizeIn(maxWidth = 110.dp, maxHeight = 54.dp),
+                                    )
+                                }
                             }
-                        } else ServerTile(first, null)
+                            if (
+                                theme.style.layout == "grid" &&
+                                    this@BoxWithConstraints.maxWidth >= 328.dp &&
+                                    LocalDensity.current.fontScale < 1.12f
+                            ) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    InstrumentTile(first, null, true, Modifier.weight(1f))
+                                    InstrumentTile(
+                                        second,
+                                        null,
+                                        true,
+                                        Modifier.weight(1f),
+                                        sticker = 1,
+                                    )
+                                }
+                            } else ServerTile(first, null)
+                        }
                     1 ->
                         Tile {
                             Column(
@@ -247,13 +278,14 @@ internal fun ThemeDisplay(theme: ThemeLayout, tab: Int) {
                             Column(Modifier.padding(16.dp)) {
                                 Row {
                                     resources.values.forEachIndexed { index, text ->
-                                        Label(
-                                            "●  $text",
-                                            14,
-                                            p.lines[index],
-                                            semi,
+                                        Row(
                                             Modifier.weight(1f),
-                                        )
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Mark(index, p.lines[index])
+                                            Label(text, 14, p.text, semi)
+                                        }
                                     }
                                 }
                                 Spacer(Modifier.height(10.dp))

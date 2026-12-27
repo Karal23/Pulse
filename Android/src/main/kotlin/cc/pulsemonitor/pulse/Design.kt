@@ -308,6 +308,41 @@ internal fun Symbol(
                         rect(13, 8, 10, 8, r = 4f)
                         line(8, 12, 16, 12)
                     }
+                "undo" -> {
+                    path(9, 4, 3, 10, 9, 16)
+                    val curve =
+                        Path().apply {
+                            moveTo(3f, 10f)
+                            lineTo(14f, 10f)
+                            cubicTo(21f, 10f, 23f, 16f, 19f, 21f)
+                        }
+                    drawPath(curve, color, style = stroke)
+                }
+                "sun" -> {
+                    ring(12, 12, 5f)
+                    for (i in 0..7) rotate(i * 45f, Offset(12f, 12f)) { line(12, 1, 12, 4) }
+                }
+                "moon" -> {
+                    val crescent =
+                        Path().apply {
+                            moveTo(13f, 2f)
+                            cubicTo(-1f, 3f, 0f, 22f, 13f, 22f)
+                            cubicTo(17f, 22f, 20f, 20f, 22f, 16f)
+                            cubicTo(14f, 18f, 8f, 9f, 13f, 2f)
+                        }
+                    drawPath(crescent, color, style = stroke)
+                }
+                "pencil" -> {
+                    path(3, 21, 4, 16, 17, 3, 21, 7, 8, 20, 3, 21)
+                    line(14, 6, 18, 10)
+                }
+                "trash" -> {
+                    path(5, 6, 6, 21, 18, 21, 19, 6)
+                    path(9, 6, 9, 3, 15, 3, 15, 6)
+                    line(3, 6, 21, 6)
+                    line(10, 10, 10, 17)
+                    line(14, 10, 14, 17)
+                }
                 "appearance" -> {
                     ring(12, 12, 9.2f)
                     drawArc(color, 90f, 180f, true, Offset(3f, 3f), Size(18f, 18f))

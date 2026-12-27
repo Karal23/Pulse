@@ -408,7 +408,7 @@ internal fun Workspace(model: PulseModel) {
         )
     if (menu == "settings")
         Settings(model, { menu = "" }) {
-            menu = ""
+            if (it != "themes") menu = ""
             modal = it
         }
     if (model.issue.isNotEmpty())

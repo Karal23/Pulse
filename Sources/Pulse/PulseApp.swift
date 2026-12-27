@@ -45,7 +45,7 @@ private struct PulseRoot: View {
             }
         }
         .sheet(item: $openedTheme) { file in
-            NavigationStack { ThemeEditor(theme: file.theme, modal: true) }
+            NavigationStack { ThemeLibraryView(modal: true, incoming: file.theme) }
                 .preferredColorScheme(appearance.scheme)
         }
         .alert("无法导入主题", isPresented: Binding(

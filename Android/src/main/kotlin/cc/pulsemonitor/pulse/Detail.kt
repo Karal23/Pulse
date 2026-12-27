@@ -297,7 +297,7 @@ internal fun Detail(
 }
 
 @Composable
-private fun Mark(index: Int, color: Color) {
+internal fun Mark(index: Int, color: Color) {
     Canvas(Modifier.size(10.dp)) {
         val r = size.minDimension * .44f
         when (index % 3) {

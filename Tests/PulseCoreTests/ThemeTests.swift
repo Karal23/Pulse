@@ -151,3 +151,50 @@ import Testing
         #expect(throws: PulseTheme.Issue.layout) { try theme.document() }
     }
 }
+
+extension ThemeTests {
+    @Test func libraryRetainsImportedThemesAndOnlyReplacesAnExplicitSelection() throws {
+        var shelf = ThemeLibrary()
+        var theme = PulseTheme.orbit
+        for number in 1...10 {
+            theme.name = "星图 \(number)"
+            try shelf.save(theme)
+        }
+        let current = theme
+        theme.radius = 18
+        let copy = try shelf.save(theme)
+        #expect(copy.name == "星图 10 2")
+        #expect(try shelf.save(theme) == copy)
+        #expect(shelf.items.count == 11)
+        #expect(shelf.items.contains(current))
+        var edited = copy
+        edited.compact.toggle()
+        #expect(try shelf.save(edited, replacing: copy) == edited)
+        #expect(!shelf.items.contains(copy))
+        var restored = ThemeLibrary(archive: try shelf.archive())
+        #expect(restored.items == shelf.items)
+        restored.remove(edited)
+        #expect(restored.items.first == current)
+        #expect(restored.items.last?.name == "星图 1")
+    }
+
+    @Test func libraryKeepsValidLegacyEntriesAndHandlesReservedAndLongNames() throws {
+        var legacy = PulseTheme.twilight
+        legacy.name = "自定义"
+        let archive = try JSONEncoder().encode([Data(), legacy.document()])
+        var shelf = ThemeLibrary(archive: archive)
+        #expect(shelf.items == [legacy])
+        #expect(try shelf.save(.standard).name == "Pulse 2")
+        var item = PulseTheme.standard
+        item.name = String(repeating: "星", count: 32)
+        try shelf.save(item)
+        item.radius -= 1
+        let copy = try shelf.save(item)
+        #expect(copy.name.unicodeScalars.count == 32)
+        #expect(copy.name.hasSuffix(" 2"))
+        let before = shelf.items
+        item.name = "   "
+        #expect(throws: PulseTheme.Issue.appearance) { try shelf.save(item) }
+        #expect(shelf.items == before)
+    }
+}

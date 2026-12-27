@@ -264,14 +264,14 @@ struct CardInstruments: View {
             layout {
                 if let quota {
                     HStack(spacing: 5) {
-                        Image(systemName: "arrow.up.arrow.down").font(.caption2).frame(width: 14)
+                        Image(systemName: "arrow.up.arrow.down").font(.caption2).frame(minWidth: 14)
                         Text(quota)
                     }.foregroundStyle(server?.balanceTint ?? .primary)
                 }
                 if !grid && type < .xxLarge { Spacer(minLength: 0) }
                 if let expiry {
                     HStack(spacing: 5) {
-                        Image(systemName: "calendar").font(.caption2).frame(width: 14)
+                        Image(systemName: "calendar").font(.caption2).frame(minWidth: 14)
                         Text(expiry)
                     }.foregroundStyle(server?.plan.expiryTint(at: date) ?? .secondary)
                 }

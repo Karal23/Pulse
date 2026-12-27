@@ -63,6 +63,37 @@ class NativeCoreTest {
     }
 
     @Test
+    fun importingPreservesActiveAndOlderThemes() {
+        val preset = ThemeLayout()
+        val presets = listOf(preset)
+        var shelf = emptyList<ThemeLayout>()
+        for (i in 1..10) shelf = shelf.saving(preset.copy(name = "星图 $i"), presets)
+        val current = shelf.first()
+        val edited = current.copy(radius = 18)
+        shelf = shelf.saving(edited, presets)
+        assertEquals("星图 10 2", shelf.first().name)
+        assertEquals(shelf, shelf.saving(edited, presets))
+        assertEquals(11, shelf.size)
+        assertTrue(current in shelf)
+        val copy = shelf.first()
+        val changed = copy.copy(compact = !copy.compact)
+        shelf = shelf.saving(changed, presets, copy)
+        assertEquals(changed, shelf.first())
+        assertFalse(copy in shelf)
+        assertEquals("星图 1", shelf.last().name)
+        assertEquals("Pulse 2", shelf.saving(preset, presets).first().name)
+        val longName = "星".repeat(32)
+        val long = preset.copy(name = longName)
+        val duplicate = listOf(long).saving(long.copy(radius = 12), presets).first()
+        assertEquals(32, duplicate.name.length)
+        assertTrue(duplicate.name.endsWith(" 2"))
+        assertThrows(IllegalArgumentException::class.java) {
+            shelf.saving(preset.copy(name = "    "), presets)
+        }
+        assertEquals(11, shelf.size)
+    }
+
+    @Test
     fun vectorThemeSurvivesEditingAndExport() {
         val assets = InstrumentationRegistry.getInstrumentation().context.assets
         val document = assets.open("Pulse-Prism.pulsetheme").bufferedReader().use { it.readText() }

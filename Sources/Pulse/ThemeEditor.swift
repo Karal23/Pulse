@@ -1,91 +1,25 @@
 #if os(iOS)
 import SwiftUI
-import UniformTypeIdentifiers
 import PulseCore
 
-extension EnvironmentValues {
-    @Entry var pulseTheme = PulseTheme.standard
-}
-
-extension PulseTheme {
-    static let preference = "pulse.theme"
-
-    var accent: Color {
-        if light == Self.standard.light && dark == Self.standard.dark { return .pulse }
-        let day = UInt32(light.dropFirst(), radix: 16) ?? 0x055EE3
-        let night = UInt32(dark.dropFirst(), radix: 16) ?? 0x4DB0FF
-        return Color(uiColor: UIColor { traits in
-            let hex = traits.userInterfaceStyle == .dark ? night : day
-            return UIColor(red: CGFloat(hex >> 16) / 255, green: CGFloat((hex >> 8) & 255) / 255,
-                           blue: CGFloat(hex & 255) / 255, alpha: 1)
-        })
-    }
-}
-
-private extension UTType {
-    static let pulseTheme = UTType(exportedAs: "cc.pulsemonitor.theme", conformingTo: .json)
-}
-
-struct ThemeDocument: FileDocument, Identifiable {
-    let id = UUID()
-    static let readableContentTypes: [UTType] = [.pulseTheme, .json]
-    let theme: PulseTheme
-
-    init(_ theme: PulseTheme) { self.theme = theme }
-
-    init(configuration: ReadConfiguration) throws {
-        guard let data = configuration.file.regularFileContents else { throw PulseTheme.Issue.format }
-        theme = try PulseTheme.read(data)
-    }
-
-    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-        try FileWrapper(regularFileWithContents: theme.document())
-    }
-
-    static func read(_ url: URL) async throws -> PulseTheme {
-        try await Task.detached(priority: .userInitiated) { try load(url) }.value
-    }
-
-    private static func load(_ url: URL) throws -> PulseTheme {
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        return try PulseTheme.read(file: url)
-    }
-}
-
-struct ThemeLink: View {
-    @Environment(\.pulseTheme) private var theme
-
-    var body: some View {
-        NavigationLink { ThemeEditor(theme: theme) } label: {
-            LabeledContent("主题与布局", value: theme.name)
-        }
-        .accessibilityIdentifier("themeEditor")
-    }
-}
-
+/// A private draft. The containing library is the only view that can install a theme.
 struct ThemeEditor: View {
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.pulseTheme) private var theme
+    @Environment(\.pulseTheme) private var active
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.dynamicTypeSize) private var typeSize
-    @AppStorage(PulseTheme.preference) private var stored = Data()
-    @AppStorage("pulse.theme.recent") private var recentData = Data()
     @State private var draft: PulseTheme
-    @State private var previous: PulseTheme?
-    @State private var busy = false
-    @State private var editing = false
     @State private var page = Page.home
-    @State private var importing = false
-    @State private var exporting = false
+    @State private var previewScheme: ColorScheme?
     @State private var problem: String?
-    @State private var documents = [URL]()
-    @State private var saved: URL?
-    let modal: Bool
+    private let original: PulseTheme
+    private let commit: (PulseTheme, Bool) throws -> Void
 
-    init(theme: PulseTheme, modal: Bool = false) {
-        _draft = State(initialValue: theme)
-        self.modal = modal
+    init(_ original: PulseTheme, commit: @escaping (PulseTheme, Bool) throws -> Void) {
+        self.original = original
+        _draft = State(initialValue: original)
+        self.commit = commit
     }
 
     enum Page: String, CaseIterable {
@@ -121,144 +55,100 @@ struct ThemeEditor: View {
         }
     }
 
+    private var makesCopy: Bool {
+        original == active || PulseTheme.presets.contains(original) || draft.name != original.name
+    }
+
+    private func finish(apply: Bool) {
+        do {
+            try commit(draft, apply)
+            dismiss()
+        } catch { problem = error.localizedDescription }
+    }
+
     var body: some View {
-        ScrollView {
-            VStack(spacing: 16) {
-                let applied = !editing && previous != nil && draft == theme
-                HStack {
-                    Image(systemName: applied ? "checkmark.circle.fill" : "circle.fill")
-                        .foregroundStyle(draft.accent)
-                        .contentTransition(reduced ? .identity : .symbolEffect(.replace))
-                        .accessibilityHidden(true)
-                    if editing {
-                        TextField("主题名称", text: $draft.name)
-                            .font(.title2.bold()).submitLabel(.done)
-                            .accessibilityIdentifier("themeName")
-                        Button("收起") { toggleOptions() }.accessibilityIdentifier("themeCollapse")
-                    } else {
-                        Text(draft.name).font(.title2.bold()).lineLimit(1)
-                            .accessibilityLabel(applied ? "已应用「\(draft.name)」" : draft.name)
-                            .accessibilityIdentifier(applied ? "themeApplied" : "themeTitle")
-                        Spacer(minLength: 0)
-                        if applied {
-                            Button("撤销导入") { undoImport() }.accessibilityIdentifier("themeUndo")
-                                .disabled(busy)
-                        } else {
-                            Text(theme == draft ? "使用中" : "预览").foregroundStyle(.secondary).font(.subheadline)
+        GeometryReader { proxy in
+            let pinned = proxy.size.height > 600 && typeSize < .xxLarge
+            VStack(spacing: 0) {
+                if pinned { preview }
+                ScrollViewReader { scroll in
+                    ScrollView {
+                        VStack(spacing: 14) {
+                            if !pinned { preview }
+                            options
+                        }
+                        .id("editorTop")
+                        .padding(.bottom, 20)
+                    }
+                    .scrollDismissesKeyboard(.interactively)
+                    .onChange(of: page) {
+                        withAnimation(reduced ? nil : .smooth(duration: 0.23)) {
+                            scroll.scrollTo("editorTop", anchor: .top)
                         }
                     }
-                }
-                if editing {
-                    Picker("页面", selection: $page) {
-                        ForEach(Page.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                } else {
-                    RepositoryField(apply: importTheme, busy: $busy)
-                }
-                ThemeDisplay(page: editing ? page : .home).environment(\.pulseTheme, draft)
-                if editing {
-                    options
-                    files
-                } else {
-                    // Move menu labels and their controls together as the preview changes height.
-                    VStack(spacing: 16) {
-                        presets
-                        files
-                        Button(action: toggleOptions) {
-                            HStack {
-                                Text("自定义").font(.headline)
-                                Spacer()
-                                Image(systemName: "chevron.forward").font(.subheadline.bold()).foregroundStyle(.secondary)
-                            }
-                            .frame(minHeight: 44).padding(.horizontal, 10).contentShape(.rect)
-                        }
-                        .accessibilityIdentifier("themeCustomize")
-                    }
-                    .geometryGroup()
-                    .disabled(busy)
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 14)
             .frame(maxWidth: 620)
-            .animation(reduced ? nil : .snappy(duration: 0.25), value: draft)
+            .frame(maxWidth: .infinity)
         }
-        .scrollDismissesKeyboard(.interactively)
-        .frame(maxWidth: .infinity)
         .background(Color.page)
-        .task { await reloadFiles() }
-        .onChange(of: draft) { saved = nil }
-        .navigationTitle("主题与布局")
+        .navigationTitle("预览与调整")
         .navigationBarTitleDisplayMode(.inline)
-        .tint(draft.accent)
         .toolbar {
-            if modal {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭", systemImage: "xmark", role: .cancel) { dismiss() }
-                }
-            }
             ToolbarItem(placement: .confirmationAction) {
-                Button(draft == theme ? "完成" : "应用") {
-                    do {
-                        if draft != theme { try activate(draft) }
-                        dismiss()
-                    } catch { problem = error.localizedDescription }
-                }
-                .disabled(busy)
-                .accessibilityIdentifier("themeApply")
+                Button(draft == active ? "完成" : "应用") { finish(apply: true) }
+                    .accessibilityIdentifier("themeApply")
             }
         }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.pulseTheme, .json]) { result in
-            do {
-                let url = try result.get()
-                Task {
-                    do { draft = try await ThemeDocument.read(url) }
-                    catch { problem = error.localizedDescription }
-                }
-            } catch { problem = error.localizedDescription }
-        }
-        .fileExporter(isPresented: $exporting, document: ThemeDocument(draft), contentType: .pulseTheme,
-                      defaultFilename: "Pulse-" + draft.name) { result in
-            if case .failure(let error) = result { problem = error.localizedDescription }
-        }
-        .alert("主题文件", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
+        .alert("无法保存主题", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
             Button("好", role: .cancel) {}
         } message: { Text(problem ?? "") }
     }
 
-    private func toggleOptions() {
-        withAnimation(reduced ? nil : .smooth(duration: 0.24)) { editing.toggle() }
-    }
-
-    @ViewBuilder private var files: some View {
-        HStack {
-            if !recent.isEmpty {
-                Menu("我的主题") {
-                    ForEach(recent, id: \.name) { item in
-                        Button(item.name) { draft = item }
-                    }
+    private var preview: some View {
+        VStack(spacing: 10) {
+            let dark = (previewScheme ?? scheme) == .dark
+            let stacked = typeSize.isAccessibilitySize && draft != original
+            let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+                                 : AnyLayout(HStackLayout(spacing: 10))
+            layout {
+                HStack(spacing: 10) {
+                    Image(systemName: "pencil").foregroundStyle(.secondary).accessibilityHidden(true)
+                    TextField("主题名称", text: $draft.name)
+                        .accessibilityIdentifier("themeName")
+                        .font(.headline).submitLabel(.done)
                 }
-                .frame(maxWidth: .infinity)
-                Divider().frame(height: 22)
+                HStack(spacing: 10) {
+                    if draft != original {
+                        Button(makesCopy ? "存为副本" : "保存") { finish(apply: false) }
+                            .font(.subheadline.weight(.medium)).fixedSize()
+                            .accessibilityIdentifier("themeSave")
+                    }
+                    if stacked { Spacer() }
+                    Button {
+                        previewScheme = dark ? .light : .dark
+                    } label: {
+                        Image(systemName: dark ? "sun.max" : "moon")
+                            .frame(width: 44, height: 44).contentShape(.rect)
+                    }
+                    .accessibilityLabel(dark ? "预览浅色" : "预览深色")
+                    .accessibilityIdentifier("themePreviewAppearance")
+                }
             }
-            imports.frame(maxWidth: .infinity)
-            Divider().frame(height: 22)
-            Menu("导出主题") {
-                Button("存入 Pulse 文件夹", systemImage: "folder.badge.plus") { save() }
-                    .accessibilityIdentifier("themeSaveHere")
-                Button("选择位置…", systemImage: "square.and.arrow.up") { exporting = true }
-                    .accessibilityIdentifier("themeSaveAs")
-            }.frame(maxWidth: .infinity)
-                .accessibilityIdentifier("themeExport")
+            .padding(.leading, 5)
+            Picker("页面", selection: $page) {
+                ForEach(Page.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            ThemeDisplay(page: page)
+                .environment(\.pulseTheme, draft)
+                .environment(\.colorScheme, previewScheme ?? scheme)
+                .tint(draft.accent)
+                .animation(reduced ? nil : .smooth(duration: 0.22), value: page)
+                .animation(reduced ? nil : .smooth(duration: 0.22), value: previewScheme)
         }
-        .font(.body.weight(.medium))
-        .padding(.vertical, 13)
-        .background(Color.surface, in: .capsule)
-        if let saved {
-            ShareLink(item: saved) { Label(saved.lastPathComponent, systemImage: "square.and.arrow.up") }
-                .font(.subheadline).accessibilityIdentifier("themeShare")
-        }
+        .padding(.vertical, 10)
     }
 
     private var options: some View {
@@ -282,82 +172,12 @@ struct ThemeEditor: View {
             }
             .padding()
             .background(Color.surface, in: .rect(cornerRadius: 21))
-            Button("恢复默认") { draft = .standard }.accessibilityIdentifier("themeReset").padding(.vertical, 8)
+            Button("还原更改") { draft = original }
+                .disabled(draft == original)
+                .accessibilityIdentifier("themeReset")
+                .padding(.vertical, 8)
         }
         .font(.body)
-    }
-
-    private var recent: [PulseTheme] {
-        let files = (try? JSONDecoder().decode([Data].self, from: recentData)) ?? []
-        return files.compactMap { try? PulseTheme.read($0) }
-    }
-
-    private func activate(_ selected: PulseTheme) throws {
-        let document = try selected.document()
-        if !PulseTheme.presets.contains(selected) {
-            let next = [selected] + recent.filter { $0.name != selected.name }.prefix(7)
-            recentData = try JSONEncoder().encode(next.map { try $0.document() })
-        }
-        stored = document
-    }
-
-    private func importTheme(_ selected: PulseTheme) throws {
-        let original = theme
-        try activate(selected)
-        draft = selected
-        previous = original
-        editing = false
-        page = .home
-    }
-
-    private func undoImport() {
-        guard let previous else { return }
-        do {
-            try activate(previous)
-            draft = previous
-            self.previous = nil
-        } catch { problem = error.localizedDescription }
-    }
-
-    @ViewBuilder private var imports: some View {
-        if documents.isEmpty {
-            Button("本地文件") { importing = true }.accessibilityIdentifier("themeImport")
-        } else {
-            Menu("本地文件") {
-                Button("浏览文件…", systemImage: "folder") { importing = true }
-                    .accessibilityIdentifier("themeBrowse")
-                Section("我的 iPhone · Pulse") {
-                    ForEach(documents, id: \.self) { url in
-                        Button(url.deletingPathExtension().lastPathComponent) {
-                            Task {
-                                do { draft = try await ThemeDocument.read(url) }
-                                catch { problem = error.localizedDescription }
-                            }
-                        }
-                    }
-                }
-            }
-            .accessibilityIdentifier("themeImport")
-        }
-    }
-
-    private func reloadFiles() async {
-        documents = await Task.detached {
-            let files = try? FileManager.default.contentsOfDirectory(
-                at: .documentsDirectory, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)
-            return (files ?? []).filter { $0.pathExtension.lowercased() == "pulsetheme" }
-                .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-        }.value
-    }
-
-    private func save() {
-        let theme = draft
-        Task {
-            do {
-                saved = try await Task.detached { try theme.save(in: .documentsDirectory) }.value
-                await reloadFiles()
-            } catch { problem = error.localizedDescription }
-        }
     }
 
     private var accents: some View {
@@ -394,30 +214,6 @@ struct ThemeEditor: View {
         theme.light = light
         theme.dark = dark
         return theme.accent
-    }
-
-    private var presets: some View {
-        HStack(spacing: 8) {
-            ForEach(PulseTheme.presets, id: \.name) { item in
-                Button { draft = item } label: {
-                    VStack(spacing: 8) {
-                        Circle().fill(item.accent.gradient).frame(width: 32, height: 32)
-                        Text(item.name).font(.subheadline.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8)
-                    }
-                    .padding(.vertical, 10)
-                    .frame(maxWidth: .infinity)
-                    .background(Color.surface, in: .rect(cornerRadius: 19))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 19)
-                            .strokeBorder(item == draft ? draft.accent : .secondary.opacity(0.15),
-                                          lineWidth: item == draft ? 2 : 0.5)
-                    }
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(item == draft ? .isSelected : [])
-                .accessibilityIdentifier("theme-" + item.name)
-            }
-        }
     }
 
     private var cards: some View {
