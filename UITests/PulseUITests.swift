@@ -999,6 +999,20 @@ final class PulseUITests: XCTestCase {
         removePanel(back: 1)
     }
 
+    private func waitForWarningChange(in item: XCUIElement, matching text: String) async throws {
+        let warning = item.label.contains(text)
+        // Capturing XCTest's entire debug hierarchy for every false predicate
+        // can skip a whole four-second warning cycle. Sample just this label.
+        let deadline = ContinuousClock.now + .seconds(15)
+        while item.label.contains(text) == warning {
+            guard ContinuousClock.now < deadline else {
+                XCTFail("15 秒内未观察到「\(text)」警示切换")
+                return
+            }
+            try await Task.sleep(for: .milliseconds(200))
+        }
+    }
+
     func testLossWarningPreservesHomeAndDetailPositions() async throws {
         launchUnconfigured()
         enter("change.test", into: "address")
@@ -1007,17 +1021,7 @@ final class PulseUITests: XCTestCase {
         let next = waitFor("server-node-1")
         let start = row.frame
         let after = next.frame
-        let warning = row.label.contains("需关注")
-        // Capturing XCTest's entire debug hierarchy for every false predicate
-        // can skip a whole four-second warning cycle. Sample just this label.
-        let deadline = ContinuousClock.now + .seconds(15)
-        while row.label.contains("需关注") == warning {
-            guard ContinuousClock.now < deadline else {
-                XCTFail("15 秒内未观察到服务器警示切换")
-                return
-            }
-            try await Task.sleep(for: .milliseconds(200))
-        }
+        try await waitForWarningChange(in: row, matching: "需关注")
         XCTAssertEqual(row.frame, start)
         XCTAssertEqual(next.frame, after)
         XCTAssertTrue(row.label.contains("日本"))
@@ -1026,7 +1030,8 @@ final class PulseUITests: XCTestCase {
         row.tap()
         let picker = waitFor("period")
         let top = picker.frame.minY
-        let first = waitFor("metric-CPU").frame
+        let cpu = waitFor("metric-CPU")
+        let first = cpu.frame
         for label in ["内存", "磁盘"] {
             let frame = waitFor("metric-" + label).frame
             XCTAssertEqual(frame.minY, first.minY, accuracy: 1)
@@ -1036,10 +1041,18 @@ final class PulseUITests: XCTestCase {
         let lower = app.coordinate(withNormalizedOffset: CGVector(dx: 0.46, dy: 0.66))
         lower.press(forDuration: 0.12, thenDragTo: upper, withVelocity: .slow, thenHoldForDuration: 0.22)
         XCTAssertEqual(picker.frame.minY, top, accuracy: 1)
-        XCTAssertLessThan(element("metric-CPU").frame.minY, first.minY)
-        upper.press(forDuration: 0.12, thenDragTo: lower, withVelocity: .slow, thenHoldForDuration: 0.22)
+        let scrolled = cpu.frame.minY
+        XCTAssertLessThan(scrolled, first.minY)
+        try await waitForWarningChange(in: waitFor("reportStatus"), matching: "丢包")
         XCTAssertEqual(picker.frame.minY, top, accuracy: 1)
-        XCTAssertEqual(element("metric-CPU").frame.minY, first.minY, accuracy: 3)
+        XCTAssertEqual(cpu.frame.minY, scrolled, accuracy: 1)
+
+        // The pan recognizer can consume a different distance on each drag.
+        // Pull past the top edge to measure the actual resting position.
+        let returnEnd = app.coordinate(withNormalizedOffset: CGVector(dx: 0.46, dy: 0.72))
+        upper.press(forDuration: 0.12, thenDragTo: returnEnd, withVelocity: .slow, thenHoldForDuration: 0.22)
+        XCTAssertEqual(picker.frame.minY, top, accuracy: 1)
+        XCTAssertEqual(cpu.frame.minY, first.minY, accuracy: 3)
         XCTAssertFalse(element("cursorTime").exists)
         removePanel(back: 1)
     }
