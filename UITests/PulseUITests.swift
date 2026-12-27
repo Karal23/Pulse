@@ -398,11 +398,13 @@ final class PulseUITests: XCTestCase {
 
     private func declinePasswordSave() {
         let service = XCUIApplication(bundleIdentifier: "com.apple.SafariViewService")
+        // On a cold launch the system service can enter the foreground before
+        // the save-password sheet exposes its buttons to accessibility.
+        guard service.wait(for: .runningForeground, timeout: 4) else { return }
         let later = service.buttons["以后"].firstMatch
-        if later.waitForExistence(timeout: 4) {
-            later.tap()
-            XCTAssertTrue(later.waitForNonExistence(timeout: 10))
-        }
+        XCTAssertTrue(later.waitForExistence(timeout: 15))
+        later.tap()
+        XCTAssertTrue(later.waitForNonExistence(timeout: 10))
     }
 
     private func signIn() {
@@ -679,8 +681,7 @@ final class PulseUITests: XCTestCase {
         enter("sample", into: "password")
         waitFor("connect").tap()
         waitFor("allNodes")
-        let later = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["以后"]
-        if later.waitForExistence(timeout: 3) { later.tap() }
+        declinePasswordSave()
         app.terminate()
         app.launch()
         waitFor("allNodes").tap()
