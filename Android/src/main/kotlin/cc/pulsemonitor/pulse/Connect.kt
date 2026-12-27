@@ -30,6 +30,7 @@ internal val backends =
         "komari" to "Komari",
         "monitor" to "极简探针",
         "lite" to "Lite",
+        "nezha" to "Nezha Zero",
     )
 internal val modes = listOf("跟随系统", "浅色", "深色")
 
@@ -162,16 +163,40 @@ internal fun Connect(
     var credential by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
     var apiKey by remember { mutableStateOf(false) }
+    var nezhaMethod by remember { mutableIntStateOf(0) }
     var menu by remember { mutableStateOf("") }
     if (themes) {
         ThemePage(model) { themes = false }
         return
     }
     val usesRPC = kind == "komari" || kind == "lite"
+    val nezha = kind == "nezha"
     val showSecret = kind == "" || kind == "cf"
     val canSubmit = address.isNotBlank() && !model.busy
     val density = LocalDensity.current
     val keyboard = WindowInsets.ime.getBottom(density) > 0
+    fun chooseKind(next: String) {
+        if (next != kind) {
+            credential = ""
+            user = ""
+            code = ""
+            apiKey = false
+            nezhaMethod = 0
+            if (next.isNotEmpty() && next != "cf") secret = ""
+        }
+        kind = next
+        model.issue = ""
+    }
+    fun showLogin() {
+        focus.clearFocus()
+        model.issue = ""
+        if (kind.isEmpty() && secret.isBlank()) {
+            model.action("identify", mapOf("address" to address.trim(), "agent" to agent)) {
+                chooseKind(it.str("loginBackend"))
+                login = true
+            }
+        } else login = true
+    }
     fun submit() {
         focus.clearFocus()
         model.action(
@@ -188,10 +213,14 @@ internal fun Connect(
                 "user" to user,
                 "credential" to credential,
                 "code" to code,
-                "apiKey" to apiKey.toString(),
+                "apiKey" to (apiKey || nezha && nezhaMethod == 0).toString(),
+                "viewer" to (nezha && nezhaMethod == 1).toString(),
             ),
         ) {
-            leave?.invoke()
+            if (it.has("loginBackend")) {
+                chooseKind(it.str("loginBackend"))
+                login = true
+            } else leave?.invoke()
         }
     }
     BackHandler(enabled = leave != null || login) {
@@ -232,7 +261,7 @@ internal fun Connect(
             )
             Spacer(Modifier.height(7.dp))
             Label(
-                "CF-Server-Monitor · Komari · 极简探针 · Lite",
+                "CF-Server-Monitor · Komari · 极简探针\nLite · Nezha Zero",
                 if (this@BoxWithConstraints.maxWidth.value / density.fontScale < 340) 14 else 15,
                 p.muted,
                 modifier = Modifier.padding(horizontal = 14.dp),
@@ -268,9 +297,7 @@ internal fun Connect(
                             backends.values.toList(),
                             backends.keys.indexOf(kind),
                         ) {
-                            kind = backends.keys.elementAt(it)
-                            apiKey = false
-                            model.issue = ""
+                            chooseKind(backends.keys.elementAt(it))
                         }
                     }
                     if (edit != null && !login) {
@@ -307,7 +334,18 @@ internal fun Connect(
                         }
                     }
                     if (login) {
-                        if (kind != "monitor" && !apiKey) {
+                        if (nezha) {
+                            Box(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                Segments(listOf("API Token", "查看密码", "账号密码"), nezhaMethod) {
+                                    if (it != nezhaMethod) {
+                                        nezhaMethod = it
+                                        credential = ""
+                                        model.issue = ""
+                                    }
+                                }
+                            }
+                        }
+                        if (kind != "monitor" && !apiKey && (!nezha || nezhaMethod == 2)) {
                             Rule(54)
                             Entry(user, "用户名", "user") {
                                 user = it
@@ -317,7 +355,13 @@ internal fun Connect(
                         Rule(54)
                         Entry(
                             credential,
-                            if (apiKey) "系统 API Key" else if (kind == "monitor") "应急密码" else "密码",
+                            when {
+                                nezha && nezhaMethod == 0 -> "API Token"
+                                nezha && nezhaMethod == 1 -> "查看密码"
+                                apiKey -> "系统 API Key"
+                                kind == "monitor" -> "应急密码"
+                                else -> "密码"
+                            },
                             "key",
                             true,
                         ) {
@@ -353,7 +397,9 @@ internal fun Connect(
                 ) {
                     Label(
                         if (showSecret) "CF 可用只读口令"
-                        else if (usesRPC) "支持两步验证和 API Key" else "私有面板可用应急密码",
+                        else if (usesRPC) "支持两步验证和 API Key"
+                        else if (nezha && login && nezhaMethod == 2) "账号登录需开启 V1 兼容接口"
+                        else if (nezha) "只读访问 · 私有面板请登录" else "私有面板可用应急密码",
                         13,
                         p.muted,
                         modifier = Modifier.weight(1f),
@@ -392,11 +438,7 @@ internal fun Connect(
                     if (!login) {
                         Row(
                             Modifier.height(54.dp)
-                                .press(canSubmit) {
-                                    login = true
-                                    model.issue = ""
-                                    focus.clearFocus()
-                                }
+                                .press(canSubmit) { showLogin() }
                                 .glass()
                                 .padding(horizontal = 18.dp),
                             verticalAlignment = Alignment.CenterVertically,

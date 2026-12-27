@@ -78,6 +78,7 @@ struct ServerDetail: View {
 
     private func allowsWeek(_ server: Server) -> Bool {
         switch server.backend {
+        case .nezha: false
         case .monitor: (server.historyDays ?? 0) >= 7
         case .komari, .lite: true
         case .cf:
@@ -154,7 +155,9 @@ private struct MachineSnapshot: View {
 
     private var window: HistoryWindow { selection?.window ?? live }
     private var cursor: Sample? { selection?.sample }
-    private var active: Measurements { cursor?.metrics ?? window.latest }
+    private var latencyOnly: Bool { server.backend == .nezha }
+    private var active: Measurements { latencyOnly ? server.metrics : cursor?.metrics ?? window.latest }
+    private var lastReport: Date? { latencyOnly ? server.lastUpdated : window.latestDate }
     private var online: Bool { server.isOnline(at: monitor.lastContact ?? .now) }
     private var attention: String? {
         online ? server.metrics.attentionSummary(elevatedRoutes: rises.count) : nil
@@ -194,7 +197,7 @@ private struct MachineSnapshot: View {
                                 .id(Block.plan)
                         case "machine":
                             additional
-                            MachineInformation(server: server, sample: cursor?.metrics).equatable()
+                            MachineInformation(server: server, sample: latencyOnly ? nil : cursor?.metrics).equatable()
                         default: EmptyView()
                         }
                     }
@@ -270,7 +273,7 @@ private struct MachineSnapshot: View {
         let loss = Format.percent(focus.reading.loss, digits: 1)
         return VStack(alignment: .leading, spacing: 6) {
             Text("概览采样 · " + range).foregroundStyle(.secondary)
-            Text("延迟 " + ping + " · 丢包 " + loss)
+            Text("延迟 " + ping + (latencyOnly ? "" : " · 丢包 " + loss))
                 .font(.subheadline.weight(.medium))
             if let cursor {
                 Text("单机历史 · " + cursor.date.formatted(date: .omitted, time: .standard))
@@ -337,13 +340,13 @@ private struct MachineSnapshot: View {
                     .layoutPriority(1)
                     if loading {
                         ProgressView().controlSize(.small)
-                    } else if let last = window.latestDate, !typeSize.isAccessibilitySize && note == nil {
+                    } else if let last = lastReport, !typeSize.isAccessibilitySize && note == nil {
                         ViewThatFits(in: .horizontal) {
                             Text("\(Text(last, style: .relative))前上报")
                                 .foregroundStyle(.secondary).fixedSize(horizontal: !stacked, vertical: false)
                             if online { EmptyView() }
                         }
-                    } else if window.latestDate == nil {
+                    } else if lastReport == nil {
                         Text("从未上报").foregroundStyle(.secondary)
                     }
                 }
@@ -388,7 +391,7 @@ private struct MachineSnapshot: View {
                     Button("重试", action: retry).buttonStyle(.bordered)
                 }
             } else if loaded && window.samples.isEmpty {
-                Text("该时段没有采样数据").foregroundStyle(.secondary)
+                Text(latencyOnly ? "该时段没有线路采样" : "该时段没有采样数据").foregroundStyle(.secondary)
             }
         }
         .font(.subheadline)
@@ -445,7 +448,7 @@ private struct MachineSnapshot: View {
                     resource(item, index: index)
                 }
             }
-            if loading || Metric.resources.contains(where: hasTrend) {
+            if (loading && !latencyOnly) || Metric.resources.contains(where: hasTrend) {
                 let traces = Metric.resources.enumerated().map { index, item in
                     SharedPlot.Series(index: index, values: window.trends[item])
                 }
@@ -512,7 +515,7 @@ private struct MachineSnapshot: View {
                 direction(.download)
                 direction(.upload)
             }
-            if loading || hasTrend(.upload) || hasTrend(.download) {
+            if (loading && !latencyOnly) || hasTrend(.upload) || hasTrend(.download) {
                 scrubArea {
                     VStack(spacing: 0) {
                         trace(.upload)
@@ -592,8 +595,10 @@ private struct MachineSnapshot: View {
                 Spacer()
                 if !stacked {
                     Text("延迟").frame(width: 92, alignment: .trailing)
-                    Text(lossHeading).lineLimit(1).minimumScaleFactor(0.8)
-                        .frame(width: 66, alignment: .trailing)
+                    if !latencyOnly {
+                        Text(lossHeading).lineLimit(1).minimumScaleFactor(0.8)
+                            .frame(width: 66, alignment: .trailing)
+                    }
                 }
             }
             .font(.footnote.weight(.medium)).foregroundStyle(.secondary)
@@ -611,7 +616,7 @@ private struct MachineSnapshot: View {
                     SharedPlot(series: traces, domain: window.domain, maximum: range?.upperBound ?? 1,
                                minimum: range?.lowerBound ?? 0,
                                cursor: cursor?.date, latest: window.latestDate,
-                               focused: activeProbe.flatMap { probeOrder.firstIndex(of: $0) }, showsLoss: true)
+                               focused: activeProbe.flatMap { probeOrder.firstIndex(of: $0) }, showsLoss: !latencyOnly)
                 }
                 .frame(height: (wide ? 70 : 82) + CGFloat(probeOrder.count) * 10)
                 .padding(.top, 4)
@@ -638,7 +643,7 @@ private struct MachineSnapshot: View {
                              : AnyLayout(HStackLayout(spacing: 4))
         let delayText = reading(ping)
         let lossText = reading(loss)
-        let note = [elevated ? "延迟升高" : nil, "延迟 " + delayText, lossHeading + " " + lossText]
+        let note = [elevated ? "延迟升高" : nil, "延迟 " + delayText, latencyOnly ? nil : lossHeading + " " + lossText]
             .compactMap { $0 }.joined(separator: "，")
         let label = layout {
             HStack(spacing: 7) {
@@ -656,12 +661,14 @@ private struct MachineSnapshot: View {
             }
             .foregroundStyle(fullLoss(ping) ? Color.alertRed : elevated ? Color.amber : Color.primary)
             .frame(width: stacked ? nil : 92, alignment: .trailing)
-            HStack(spacing: 3) {
-                if stacked { Text(lossHeading) }
-                Text(lossText)
+            if !latencyOnly {
+                HStack(spacing: 3) {
+                    if stacked { Text(lossHeading) }
+                    Text(lossText)
+                }
+                .foregroundStyle(fullLoss(loss) ? Color.alertRed : loss.needsAttention(active.value(loss)) ? Color.amber : Color.secondary)
+                .frame(width: stacked ? nil : 66, alignment: .trailing)
             }
-            .foregroundStyle(fullLoss(loss) ? Color.alertRed : loss.needsAttention(active.value(loss)) ? Color.amber : Color.secondary)
-            .frame(width: stacked ? nil : 66, alignment: .trailing)
         }
         .font(.system(.subheadline, design: .rounded, weight: .semibold))
         .monospacedDigit().lineLimit(stacked ? nil : 1).minimumScaleFactor(0.8)
@@ -813,6 +820,7 @@ private struct MachineSnapshot: View {
     private func reading(_ item: Metric) -> String {
         if case .ping = item, fullLoss(item) { return "全丢包" }
         var value = active.value(item)
+        if latencyOnly, case .ping = item { value = (cursor?.metrics ?? window.latest).value(item) }
         if case .extra = item, cursor == nil, value == nil { value = server.metrics.value(item) }
         if cursor != nil && value == nil { return "无记录" }
         return Format.metric(item, value)

@@ -201,7 +201,7 @@ private struct HomeDigest: View {
                 switch block {
                 case "status": status
                 case "totals":
-                    if !cluster.online.isEmpty || cluster.monthlyTraffic.bytes != nil {
+                    if !cluster.online.isEmpty || cluster.networkTraffic.bytes != nil {
                         totals.padding(.top, 7)
                     }
                 case "plans":
@@ -300,7 +300,7 @@ private struct HomeDigest: View {
     private var totals: some View {
         let download = cluster.transfer(.download)
         let upload = cluster.transfer(.upload)
-        let month = cluster.monthlyTraffic
+        let total = cluster.networkTraffic
         let hasPlans = cluster.members.contains { $0.plan.limit != nil || $0.plan.expiry != nil }
         let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
                              : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
@@ -309,9 +309,10 @@ private struct HomeDigest: View {
                 layout {
                     rate(download)
                     rate(upload)
-                    let amount = month.bytes.map { Format.byteParts($0, base: Double(cluster.trafficBase)) }
-                    if cluster.members.contains(where: { $0.plan.showsTraffic }) {
-                        figure(month.complete || amount == nil ? cluster.trafficPeriod + "流量" : "流量·部分",
+                    let amount = total.bytes.map { Format.byteParts($0, base: Double(cluster.trafficBase)) }
+                    if amount != nil || cluster.members.contains(where: { $0.plan.showsTraffic }) {
+                        let title = total.cumulative ? "累计收发" : cluster.trafficPeriod + "流量"
+                        figure(total.complete || amount == nil ? title : total.cumulative ? "累计·部分" : "流量·部分",
                                value: amount?.value ?? "—", unit: amount?.unit ?? "")
                     }
                 }

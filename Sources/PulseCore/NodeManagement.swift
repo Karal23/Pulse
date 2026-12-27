@@ -130,7 +130,8 @@ package struct NodeManager: Sendable {
     var hub: Bool { panel.backend == .monitor }
 
     package init?(client: PanelClient, panel: Panel) {
-        guard panel.backend != .cf, let account = panel.account, !account.usesAPIKey else { return nil }
+        guard panel.backend.usesKomariRPC || panel.backend == .monitor,
+              let account = panel.account, !account.usesAPIKey else { return nil }
         self.client = client
         self.panel = panel
     }

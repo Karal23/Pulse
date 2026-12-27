@@ -216,6 +216,8 @@ internal fun InstrumentTile(
                             val probes = server.rows("lines").filter { it.flag("active") }
                             val delay = probes.mapNotNull { it.num("ping") }.maxOrNull()
                             val loss = probes.mapNotNull { it.num("loss") }.maxOrNull()
+                            val latencyOnly = server.flag("latencyOnly")
+                            val delayText = delay?.let { decimal(it, 0) + " ms" } ?: "—"
                             FlowRow(
                                 Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -223,14 +225,14 @@ internal fun InstrumentTile(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Symbol("lines", 15, p.muted)
                                     Label(
-                                        " " + (delay?.let { decimal(it, 0) + " ms" } ?: "—"),
+                                        if (latencyOnly) " 最高延迟" else " $delayText",
                                         if (grid) 12 else 13,
                                         p.muted,
                                         modifier = caption,
                                     )
                                 }
                                 Label(
-                                    "丢包 " + percent(loss, 1),
+                                    if (latencyOnly) delayText else "丢包 " + percent(loss, 1),
                                     if (grid) 12 else 13,
                                     if ((loss ?: 0.0) > 0) p.amber else p.muted,
                                     modifier = caption,

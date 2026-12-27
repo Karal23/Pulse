@@ -34,11 +34,11 @@ private val methods =
         "min" to "上传与下载取较小值",
     )
 private val cycles =
-    mapOf("agent" to "探针累计", "monthly" to "按月重置", "fixed_days" to "固定天数", "manual" to "手动重置")
+    mapOf("agent" to "探针累计", "monthly" to "按月重置", "fixed_days" to "固定天数", "manual" to "手动重置", "rule" to "面板周期流量规则")
 
 private fun RowData.terms(): List<Pair<String, String?>> = buildList {
     if (flag("traffic") && has("limit")) {
-        add("计量方式" to methods[str("method")])
+        if (str("cycleMode") != "rule") add("计量方式" to methods[str("method")])
         if (!has("resetAt") && optInt("reset", 0) > 0) add("流量重置" to "每月 ${optInt("reset")} 日")
         if (has("alertPercent"))
             add("用量提醒" to if (num("alertPercent") == 0.0) "未开启" else percent(num("alertPercent")))

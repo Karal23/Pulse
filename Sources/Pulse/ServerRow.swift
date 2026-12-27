@@ -415,7 +415,9 @@ private struct ServerRow: View, Equatable {
     private var spokenValue: String {
         var items = [String]()
         if online {
-            let metrics = Metric.resources + [.download, .upload] + probes.flatMap { [Metric.ping($0), .loss($0)] }
+            let metrics = Metric.resources + [.download, .upload] + probes.flatMap {
+                server.backend == .nezha ? [Metric.ping($0)] : [Metric.ping($0), .loss($0)]
+            }
             items = metrics.map { $0.title(in: dashboard, for: server) + " " + Format.metric($0, server.metrics.value($0)) }
             if case .home = style {
                 for column in theme.design.metrics where ![.cpu, .memory, .disk].contains(column) {

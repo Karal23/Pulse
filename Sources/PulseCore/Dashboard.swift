@@ -16,10 +16,11 @@ package struct Server: Decodable, Identifiable, Equatable, Sendable {
     package private(set) var todaySent: Double?
     package private(set) var physicalCores: Double?
     package private(set) var devices: [GPUDevice]?
+    package private(set) var sensors: [TemperatureSensor]?
     package private(set) var trafficCycle: TrafficCycle?
     private var reportedOnline: Bool?
     private var labels: [Probe: String]?
-    package let region: String?
+    package private(set) var region: String?
     package let os: String?
     package let arch: String?
     package let cpuModel: String?
@@ -47,7 +48,8 @@ package struct Server: Decodable, Identifiable, Equatable, Sendable {
          virtualization: String?, publicNote: String?, hidden: Bool?, plan: ServicePlan,
          metrics: Measurements, online: Bool, lastUpdated: Date?, uptime: Double?,
          interface: String? = nil, interval: Double? = nil, historyDays: Int? = nil,
-         todayReceived: Double? = nil, todaySent: Double? = nil, physicalCores: Double? = nil) {
+         todayReceived: Double? = nil, todaySent: Double? = nil, physicalCores: Double? = nil,
+         devices: [GPUDevice]? = nil, sensors: [TemperatureSensor]? = nil) {
         self.backend = backend
         self.id = id
         self.name = name.isEmpty ? id : name
@@ -70,6 +72,8 @@ package struct Server: Decodable, Identifiable, Equatable, Sendable {
         self.todayReceived = todayReceived
         self.todaySent = todaySent
         self.physicalCores = physicalCores.flatMap { $0 > 0 ? $0 : nil }
+        self.devices = devices
+        self.sensors = sensors
         self.networkInterface = interface?.nonEmpty
         self.reportInterval = interval
         ipv4 = nil
@@ -154,7 +158,22 @@ package struct Server: Decodable, Identifiable, Equatable, Sendable {
     mutating func applyLines(_ lines: ProbeHistory) {
         latency = lines.latency
         packetLoss = lines.loss
-        if backend == .monitor { metrics.replaceProbes(lines.latest) }
+        if backend == .monitor || backend == .nezha { metrics.replaceProbes(lines.latest) }
+    }
+
+    mutating func configureNezha(group: String?, rule: Nezha.Rule?) {
+        self.group = group ?? self.group
+        plan.applyNezhaRule(limit: rule?.max, used: rule?.used)
+        trafficCycle = rule?.cycle
+    }
+
+    fileprivate mutating func keepNezhaMetadata(from previous: Server) {
+        group = previous.group
+        plan = previous.plan
+        trafficCycle = previous.trafficCycle
+        publicNote = previous.publicNote
+        isHidden = previous.isHidden
+        if region == nil { region = previous.region }
     }
 
     mutating func apply(_ sample: Sample) {
@@ -227,19 +246,21 @@ package struct Report: Decodable, Sendable {
 package struct Dashboard: Decodable, Sendable {
     package private(set) var servers: [Server]
     package let window: ProbeWindow
-    package let groups: [String]
+    package private(set) var groups: [String]
+    package private(set) var nezhaV1 = false
     package let probeNames: [Probe: String]
     private let positions: [String: Int]
 
     private enum CodingKeys: CodingKey { case servers, latestReportUpdates, sysConfig }
 
     init(servers hosts: [Server], window: ProbeWindow = ProbeWindow(hours: 1, points: 60),
-         names: [Probe: String] = [:]) throws {
+         names: [Probe: String] = [:], nezhaV1: Bool = false) throws {
         var positions: [String: Int] = [:]
         for (index, host) in hosts.enumerated() {
             guard positions.updateValue(index, forKey: host.id) == nil else { throw PanelError.invalidData }
         }
         self.positions = positions
+        self.nezhaV1 = nezhaV1
         servers = hosts
         groups = Set(hosts.map(\.groupKey)).sorted()
         self.window = window
@@ -296,6 +317,17 @@ package struct Dashboard: Decodable, Sendable {
             let id = servers[index].id
             servers[index].updateStatus(statuses[id])
         }
+    }
+
+    // V1 streams send public notes just once and omit groups and cycle rules.
+    // Carry metadata by ID within this feed, never carry an absent server.
+    mutating func keepNezhaMetadata(from previous: Dashboard) {
+        for index in servers.indices {
+            if let saved = previous.server(id: servers[index].id) {
+                servers[index].keepNezhaMetadata(from: saved)
+            }
+        }
+        groups = Set(servers.map(\.groupKey)).sorted()
     }
 
     package func name(for probe: Probe) -> String { probeNames[probe] ?? probe.defaultName }

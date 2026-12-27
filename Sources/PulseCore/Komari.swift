@@ -5,7 +5,7 @@ import FoundationNetworking
 
 package struct TrafficCycle: Equatable, Sendable {
     package enum Mode: String, Sendable {
-        case agent, monthly, manual, fixedDays = "fixed_days"
+        case agent, monthly, manual, fixedDays = "fixed_days", rule
     }
     package let mode: Mode
     package let start: Date?
@@ -18,6 +18,13 @@ package struct GPUDevice: Decodable, Equatable, Sendable {
     package let utilization: Double?
     package let memoryPercent: Double?
     package let temperature: Double?
+
+    init(name: String, utilization: Double?) {
+        self.name = name
+        self.utilization = utilization
+        memoryPercent = nil
+        temperature = nil
+    }
 
     package init(from decoder: Decoder) throws {
         let f = try decoder.container(keyedBy: Key.self)

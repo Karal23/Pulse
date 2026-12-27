@@ -113,6 +113,7 @@ internal fun Lines(
         }
     val hosts = remember(all, order) { all.sortedBy { order[it.str("id")] } }
     val groups = remember(all) { all.map { it.rows("lines") }.filter { it.isNotEmpty() } }
+    val latencyOnly = all.isNotEmpty() && all.all { it.flag("latencyOnly") }
     val dates = remember(data) { data.series("intervals") }
     val start = cursor?.let { dates.getOrNull(it) }
     val duration = data.num("intervalSeconds") ?: 0.0
@@ -166,6 +167,7 @@ internal fun Lines(
         if (groups.isNotEmpty() || failed > 0)
             item("summary") {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
+                    val raised = if (latencyOnly) groups.sumOf { group -> group.count { it.flag("elevated") } } else 0
                     val tint = if (affected > 0) p.amber else p.ocean
                     FlowRow(
                         Modifier.fillMaxWidth().heightIn(min = 36.dp),
@@ -173,10 +175,13 @@ internal fun Lines(
                         itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (cursor == null) Orb(tint) else Symbol("clock", 20, p.accent)
-                            Spacer(Modifier.width(7.dp))
+                            if (!latencyOnly) {
+                                if (cursor == null) Orb(tint) else Symbol("clock", 20, p.accent)
+                                Spacer(Modifier.width(7.dp))
+                            }
                             Label(
                                 when {
+                                    latencyOnly -> "${groups.sumOf { it.size }} 条线路"
                                     coverage.observed == 0 -> "暂无丢包读数"
                                     affected == 0 -> "未发现丢包"
                                     else -> "$affected 台有丢包"
@@ -187,7 +192,9 @@ internal fun Lines(
                                 Modifier.marked(),
                                 lettering = 22,
                             )
+                            if (raised > 0) Label("  $raised 条延迟升高", 14, p.amber)
                         }
+                        if (latencyOnly) Label("近 ${decimal(duration * dates.size / 3600)} 小时", 14, p.muted)
                         if (coverage.observed > 0)
                             Label("${coverage.affected}/${coverage.observed} 条线路", 14, p.muted)
                     }
@@ -289,7 +296,7 @@ internal fun Lines(
                                 }
                             }
                         }
-                    } else if (groups.isNotEmpty()) {
+                    } else if (groups.isNotEmpty() && !latencyOnly) {
                         Label("面板未提供丢包历史", 13, p.muted, modifier = Modifier.padding(bottom = 10.dp))
                     }
                     if (failed > 0)
@@ -339,7 +346,7 @@ internal fun Lines(
                                         modifier = Modifier.width(75.dp),
                                         align = TextAlign.End,
                                     )
-                                    Label(
+                                    if (!host.flag("latencyOnly")) Label(
                                         "丢包率",
                                         13,
                                         p.muted,
@@ -358,6 +365,7 @@ internal fun Lines(
                                 p.lines[index % p.lines.size],
                                 cursor,
                                 stacked,
+                                host.flag("latencyOnly"),
                             ) { ping, missed ->
                                 open(
                                     host,
@@ -391,6 +399,7 @@ private fun SurveyRow(
     colour: Color,
     cursor: Int?,
     stacked: Boolean,
+    latencyOnly: Boolean,
     open: (Double?, Double?) -> Unit,
 ) {
     val p = ink
@@ -424,7 +433,7 @@ private fun SurveyRow(
             .padding(vertical = if (stacked) 9.dp else 4.dp)
     @Composable
     fun Trend() {
-        Column(if (stacked) Modifier.fillMaxWidth() else Modifier.width(63.dp)) {
+        Column(if (stacked) Modifier.fillMaxWidth() else Modifier.width(if (latencyOnly) 122.dp else 63.dp)) {
             if (trace.any { it != null })
                 Spark(
                     listOf(trace),
@@ -448,7 +457,7 @@ private fun SurveyRow(
             else
                 FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Label("延迟 " + latency, 14, latencyColour, medium)
-                    Label("丢包率 " + lossText, 14, lossColour, semi)
+                    if (!latencyOnly) Label("丢包率 " + lossText, 14, lossColour, semi)
                 }
         }
     } else {
@@ -473,7 +482,7 @@ private fun SurveyRow(
                     Modifier.width(75.dp),
                     align = TextAlign.End,
                 )
-                Label(lossText, 14, lossColour, semi, Modifier.width(59.dp), align = TextAlign.End)
+                if (!latencyOnly) Label(lossText, 14, lossColour, semi, Modifier.width(59.dp), align = TextAlign.End)
             }
         }
     }

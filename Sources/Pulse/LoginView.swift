@@ -10,13 +10,23 @@ struct LoginView: View {
     @State private var name = ""
     @State private var password = ""
     @State private var code = ""
-    @State private var apiKey = false
+    private enum Method { case account, token, viewer }
+    @State private var method: Method?
+    private var selected: Method { method ?? (panel.backend == .nezha ? .token : .account) }
+    private var apiKey: Bool { selected == .token }
+    private var viewer: Bool { selected == .viewer }
     @State private var submitting = false
     @State private var issue: String?
     private enum Field { case name, password, code }
     @FocusState private var focus: Field?
 
-    private var needsAccount: Bool { panel.backend != .monitor && !apiKey }
+    private var needsAccount: Bool { panel.backend != .monitor && selected == .account }
+
+    private var passwordTitle: String {
+        if viewer { return "查看密码" }
+        if apiKey { return panel.backend == .nezha ? "API Token" : "API Key" }
+        return panel.backend == .monitor ? "应急密码" : "管理员密码"
+    }
 
     private var ready: Bool {
         (!needsAccount || !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) && !password.isEmpty && !submitting
@@ -28,25 +38,35 @@ struct LoginView: View {
         case .lite: apiKey ? "使用系统 API Key 读取监控数据。管理节点请用账号登录。" : "如已开启两步验证，请输入动态验证码。"
         case .komari: apiKey ? "使用系统 API Key 读取监控数据。管理节点请用账号登录。" : "如已开启两步验证，可输入验证码或恢复码。"
         case .monitor: "使用极简探针的应急密码登录。密码只用于换取本机会话。"
+        case .nezha:
+            switch selected {
+            case .token: "使用面板签发的 API Token 只读访问。"
+            case .viewer: "使用面板前台的查看密码。验证通过后只保留会话。"
+            case .account: "需开启 V1 兼容接口并允许密码登录。已启用两步验证时请用 API Token。"
+            }
         }
     }
 
     var body: some View {
         NavigationStack {
             Form {
-                if panel.backend.usesKomariRPC {
-                    Picker("登录方式", selection: $apiKey) {
-                        Text("账号密码").tag(false)
-                        Text("API Key").tag(true)
+                if panel.backend.usesKomariRPC || panel.backend == .nezha {
+                    Picker("登录方式", selection: Binding(get: { selected }, set: { method = $0 })) {
+                        if panel.backend == .nezha {
+                            Text("API Token").tag(Method.token)
+                            Text("查看密码").tag(Method.viewer)
+                        }
+                        Text("账号密码").tag(Method.account)
+                        if panel.backend.usesKomariRPC { Text("API Key").tag(Method.token) }
                     }
                     .pickerStyle(.segmented)
                     .listRowBackground(Color.clear)
                     .disabled(submitting)
-                    .onChange(of: apiKey) {
+                    .onChange(of: selected) {
                         password = ""
                         code = ""
                         issue = nil
-                        focus = apiKey ? .password : .name
+                        focus = needsAccount ? .name : .password
                     }
                 }
                 Section {
@@ -60,7 +80,7 @@ struct LoginView: View {
                         .onSubmit { focus = .password }
                         .accessibilityIdentifier("loginName")
                     }
-                    SecureField(apiKey ? "API Key" : (panel.backend == .monitor ? "应急密码" : "管理员密码"), text: $password)
+                    SecureField(passwordTitle, text: $password)
                         .textContentType(apiKey ? nil : .password)
                         .focused($focus, equals: .password)
                         .submitLabel(.go)
@@ -125,7 +145,7 @@ struct LoginView: View {
                 guard submitting else { return }
                 do {
                     let connected = try await monitor.client.login(panel, username: name, password: password,
-                                                                   code: code, apiKey: apiKey)
+                                                                   code: code, apiKey: apiKey, viewer: viewer)
                     try Task.checkCancellation()
                     try await monitor.connect(connected, replacing: replacing)
                     password = ""

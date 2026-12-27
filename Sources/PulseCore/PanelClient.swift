@@ -4,13 +4,20 @@ import FoundationNetworking
 #endif
 
 private final class NoRedirect: NSObject, URLSessionTaskDelegate {
+    // FoundationNetworking calls the completion-handler delegate on Android.
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest) async -> URLRequest? { nil }
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
 }
 
 package struct PanelClient: Sendable {
     private let session: URLSession
+    #if DEBUG
+    package var previewFrame: (@Sendable (URLRequest) -> Data?)?
+    #endif
 
     package init(configuration: URLSessionConfiguration = .ephemeral) {
         configuration.httpCookieStorage = nil
@@ -49,6 +56,10 @@ package struct PanelClient: Sendable {
                 kind = http.statusCode == 200 && LiteInfo.matches(version) ? .lite : .komari
             }
         }
+        if kind == nil && rejection != .access {
+            let (marker, http) = try await self.response(for: panel.request("v1/server/details"))
+            if http.statusCode == 200 && Nezha.matches(marker) { kind = .nezha }
+        }
         if let kind {
             let destination = try panel.updating(address: panel.url.absoluteString, password: "",
                                                  userAgent: panel.userAgent ?? "", backend: kind)
@@ -65,6 +76,7 @@ package struct PanelClient: Sendable {
     package func dashboard(_ panel: Panel, retention: Int? = nil) async throws -> Dashboard {
         switch panel.backend {
         case .cf: return try await fetch(panel.request("servers"))
+        case .nezha: return try await Nezha.dashboard(panel, client: self)
         case .komari, .lite: return try await Komari.dashboard(panel, client: self)
         case .monitor:
             var days = retention
@@ -83,6 +95,7 @@ package struct PanelClient: Sendable {
         struct Configuration: Decodable { let authorization: Bool }
         guard let account = panel.account, account.expires > .now else { return false }
         switch panel.backend {
+        case .nezha: return try await Nezha.isSignedIn(panel, client: self)
         case .cf:
             let config: Configuration = try await fetch(panel.request("config"))
             return config.authorization
@@ -96,6 +109,10 @@ package struct PanelClient: Sendable {
     package func lines(_ panel: Panel, id: String) async throws -> ProbeHistory {
         switch panel.backend {
         case .cf: throw PanelError.historyUnavailable
+        case .nezha:
+            let series = try await Nezha.history(panel, id: id, period: .hour, client: self)
+            guard let lines = series.lines else { throw PanelError.historyUnavailable }
+            return lines
         case .komari, .lite: return try await Komari.lines(panel, id: id, client: self)
         case .monitor:
             let rows: HubHistory = try await fetch(HubHistory.request(panel, id: id, period: .hour, onlyLines: true))
@@ -110,6 +127,7 @@ package struct PanelClient: Sendable {
 
     func series(_ panel: Panel, id: String, period: Period, capacities: Measurements?) async throws -> HistorySeries {
         switch panel.backend {
+        case .nezha: return try await Nezha.history(panel, id: id, period: period, client: self)
         case .komari, .lite:
             return try await Komari.history(panel, id: id, period: period, capacities: capacities, client: self)
         case .monitor:
@@ -133,7 +151,7 @@ package struct PanelClient: Sendable {
 
     private struct Rejection: Decodable { let error: String }
 
-    func response(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+    func response(for request: URLRequest, acceptFound: Bool = false) async throws -> (Data, HTTPURLResponse) {
         let (data, response): (Data, URLResponse)
         do {
             (data, response) = try await session.data(for: request)
@@ -151,7 +169,7 @@ package struct PanelClient: Sendable {
         if http.value(forHTTPHeaderField: "cf-mitigated")?.lowercased() == "challenge" {
             throw PanelError.challenge
         }
-        if (300..<400).contains(http.statusCode) { throw PanelError.redirect }
+        if (300..<400).contains(http.statusCode) && !(acceptFound && http.statusCode == 302) { throw PanelError.redirect }
         return (data, http)
     }
 
@@ -173,10 +191,46 @@ package struct PanelClient: Sendable {
         }
     }
 
-    package func listen(_ panel: Panel, ids: [String], retention: Int?,
+    // The legacy public API has no HTTP inventory. Wait for one complete
+    // message when connecting, then let the foreground feed own updates.
+    func firstFrame(_ request: URLRequest) async throws -> Data {
+        #if DEBUG
+        if let data = previewFrame?(request) { return data }
+        #endif
+        let socket = session.webSocketTask(with: request)
+        socket.resume()
+        defer { socket.cancel(with: .goingAway, reason: nil) }
+        return try await withThrowingTaskGroup(of: Data.self) { group in
+            group.addTask {
+                try await withTaskCancellationHandler {
+                    try await Self.read(socket)
+                } onCancel: {
+                    socket.cancel(with: .goingAway, reason: nil)
+                }
+            }
+            group.addTask {
+                try await Task.sleep(for: .seconds(15))
+                throw PanelError.timedOut
+            }
+            defer { group.cancelAll() }
+            guard let result = try await group.next() else { throw PanelError.network }
+            return result
+        }
+    }
+
+    private static func read(_ socket: URLSessionWebSocketTask) async throws -> Data {
+        switch try await socket.receive() {
+        case .string(let text): Data(text.utf8)
+        case .data(let bytes): bytes
+        @unknown default: throw PanelError.invalidData
+        }
+    }
+
+    package func listen(_ panel: Panel, ids: [String], retention: Int?, nezhaV1: Bool = false,
                         receive: @Sendable (LiveUpdate) async -> Void) async throws {
         let endpoint = panel.backend.usesKomariRPC ? "rpc2" : "ws"
-        let socket = session.webSocketTask(with: panel.request(endpoint, webSocket: true))
+        let request = panel.backend == .nezha ? panel.nezhaStream(v1: nezhaV1) : panel.request(endpoint, webSocket: true)
+        let socket = session.webSocketTask(with: request)
         socket.resume()
         defer { socket.cancel(with: .goingAway, reason: nil) }
         try await withTaskCancellationHandler {
@@ -187,14 +241,10 @@ package struct PanelClient: Sendable {
                 if panel.backend.usesKomariRPC {
                     try await socket.send(.string(Komari.statusRequest()))
                 }
-                let data: Data
-                switch try await socket.receive() {
-                case .string(let text): data = Data(text.utf8)
-                case .data(let bytes): data = bytes
-                @unknown default: continue
-                }
+                let data = try await Self.read(socket)
                 if let change = try LiveUpdate.decode(data, backend: panel.backend,
-                                                     authenticated: panel.account != nil, retention: retention) {
+                                                     authenticated: panel.account != nil, retention: retention,
+                                                     nezhaV1: nezhaV1) {
                     await receive(change)
                 }
                 if panel.backend.usesKomariRPC { try await Task.sleep(for: .seconds(3)) }
@@ -210,8 +260,10 @@ package enum LiveUpdate: Sendable {
     case status([String: KomariStatus])
     case snapshot(Dashboard)
 
-    static func decode(_ data: Data, backend: PanelKind, authenticated: Bool, retention: Int?) throws -> Self? {
+    static func decode(_ data: Data, backend: PanelKind, authenticated: Bool, retention: Int?,
+                       nezhaV1: Bool = false) throws -> Self? {
         switch backend {
+        case .nezha: return .snapshot(try Nezha.live(data, v1: nezhaV1))
         case .cf:
             let event = try JSONDecoder().decode(LiveEvent.self, from: data)
             guard event.type == "batchUpdate", let reports = event.updates else { return nil }
@@ -227,7 +279,9 @@ package enum LiveUpdate: Sendable {
         switch self {
         case .reports(let rows): dashboard.apply(rows)
         case .status(let values): dashboard.applyKomari(values)
-        case .snapshot(let latest): dashboard = latest
+        case .snapshot(var latest):
+            if latest.nezhaV1 { latest.keepNezhaMetadata(from: dashboard) }
+            dashboard = latest
         }
     }
 }

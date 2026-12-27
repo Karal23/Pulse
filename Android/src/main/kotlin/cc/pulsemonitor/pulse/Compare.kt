@@ -311,13 +311,15 @@ private fun Matrix(
                 quotaSummary(count, nodes.count { it.has("remaining") }) +
                     (if (over > 0) " · $over 台超额" else "")
             section == "network" -> {
-                val traffic = nodes.filter { it.flag("traffic") }
+                val cumulative = nodes.all { it.str("kind") == backends["nezha"] }
+                val traffic = nodes.filter { it.str("kind") == backends["nezha"] || it.flag("traffic") }
                 val totals = traffic.flatMap {
-                    listOfNotNull(it.num("net_rx_monthly"), it.num("net_tx_monthly"))
+                    if (cumulative) listOfNotNull(it.num("net_rx"), it.num("net_tx"))
+                    else listOfNotNull(it.num("net_rx_monthly"), it.num("net_tx_monthly"))
                 }
                 if (totals.isEmpty()) ""
                 else
-                    data.str("monthlyTitle").take(2) +
+                    (if (cumulative) "累计" else data.str("monthlyTitle").take(2)) +
                         "收发" +
                         (if (totals.size == 2 * traffic.size) " " else "（部分）") +
                         bytes(totals.sum(), base)

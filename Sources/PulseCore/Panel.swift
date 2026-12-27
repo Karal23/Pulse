@@ -4,7 +4,7 @@ import FoundationNetworking
 #endif
 
 package enum PanelKind: String, Codable, CaseIterable, Sendable {
-    case cf, komari, monitor, lite
+    case cf, komari, monitor, lite, nezha
 
     package var usesKomariRPC: Bool { self == .komari || self == .lite }
 
@@ -14,6 +14,7 @@ package enum PanelKind: String, Codable, CaseIterable, Sendable {
         case .komari: "Komari"
         case .lite: "Lite"
         case .monitor: "极简探针"
+        case .nezha: "Nezha Zero"
         }
     }
 }
@@ -24,7 +25,9 @@ package struct Panel: Codable, Equatable, Sendable {
         package let expires: Date
         let token: String
         var apiKey: Bool?
+        var viewCookie: String?
         package var usesAPIKey: Bool { apiKey == true }
+        package var isViewer: Bool { viewCookie != nil }
     }
 
     package let url: URL
@@ -86,6 +89,13 @@ package struct Panel: Codable, Equatable, Sendable {
 
     package var addressLabel: String { String(url.absoluteString.dropFirst("https://".count)) }
 
+    package func message(for problem: PanelError) -> String {
+        if backend == .nezha && problem == .access {
+            return "请使用面板的查看密码或 API Token 登录。"
+        }
+        return problem.localizedDescription
+    }
+
     var origin: String? {
         var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
         components?.path = ""
@@ -100,11 +110,13 @@ package struct Panel: Codable, Equatable, Sendable {
         return next
     }
 
-    func signedIn(as username: String, token: String, apiKey: Bool = false, expires: Date? = nil) -> Self {
+    func signedIn(as username: String, token: String, apiKey: Bool = false, expires: Date? = nil,
+                  viewCookie: String? = nil) -> Self {
         var panel = self
-        let days: Double = switch backend { case .cf: 7; case .komari, .lite: 30; case .monitor: 14 }
+        let days: Double = switch backend { case .cf: 7; case .komari, .lite: 30; case .monitor: 14; case .nezha: 3 }
         let expiry = expires ?? (apiKey ? .distantFuture : Date.now.addingTimeInterval(days * 86_400))
-        panel.account = Account(username: username, expires: expiry, token: token, apiKey: apiKey ? true : nil)
+        panel.account = Account(username: username, expires: expiry, token: token, apiKey: apiKey ? true : nil,
+                                viewCookie: viewCookie)
         return panel
     }
 
@@ -116,6 +128,14 @@ package struct Panel: Codable, Equatable, Sendable {
 
     func request(_ endpoint: String, query: [URLQueryItem] = [], webSocket: Bool = false) -> URLRequest {
         makeRequest(path: "/api/" + endpoint, query: query, webSocket: webSocket)
+    }
+
+    func nezhaStream(v1: Bool) -> URLRequest {
+        makeRequest(path: v1 ? "/api/v1/ws/server" : "/ws", query: [], webSocket: true)
+    }
+
+    func viewPasswordRequest() -> URLRequest {
+        makeRequest(path: "/view-password", query: [], webSocket: false)
     }
 
     func adminRequest() -> URLRequest {
@@ -142,7 +162,9 @@ package struct Panel: Codable, Equatable, Sendable {
             request.setValue(origin, forHTTPHeaderField: "Origin")
         }
         if let account, account.expires > .now {
-            if backend == .cf || account.usesAPIKey {
+            if backend == .nezha, let name = account.viewCookie {
+                request.setValue(name + "=" + account.token, forHTTPHeaderField: "Cookie")
+            } else if backend == .cf || backend == .nezha || account.usesAPIKey {
                 request.setValue("Bearer " + account.token, forHTTPHeaderField: "Authorization")
             } else {
                 let cookie = backend.usesKomariRPC ? "session_token" : "monitor_session"

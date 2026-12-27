@@ -109,7 +109,7 @@ struct ConnectionView: View {
                         .marked(theme.design.skin)
                         .fontWidth(.expanded)
                         .accessibilityAddTraits(.isHeader)
-                    Text("CF-Server-Monitor · Komari · 极简探针 · Lite")
+                    Text("CF-Server-Monitor · Komari · 极简探针\nLite · Nezha Zero")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)

@@ -126,7 +126,7 @@ struct MachinePlan: View {
                         .font(.footnote.weight(.medium)).monospacedDigit()
                     }
                 }
-                if hasUsage {
+                if hasUsage && (rx != nil || tx != nil) {
                     Pair(period + "下载", rx, period + "上传", tx)
                 }
                 if plan.expiry != nil {
@@ -150,7 +150,9 @@ struct MachinePlan: View {
     private var details: some View {
         VStack(alignment: .leading, spacing: 10) {
             if plan.showsTraffic, plan.limit != nil {
-                LabeledContent("计量方式", value: plan.rule)
+                if server.trafficCycle?.mode != .rule {
+                    LabeledContent("计量方式", value: plan.rule)
+                }
                 if let day = plan.resetDay, day > 0, plan.lite?.nextReset == nil {
                     LabeledContent("流量重置", value: "每月 \(day) 日")
                 }
@@ -177,8 +179,10 @@ struct MachinePlan: View {
                 case .monthly: "按月重置"
                 case .fixedDays: "固定天数"
                 case .manual: "手动重置"
+                case .rule: "面板周期流量规则"
                 }
                 LabeledContent("流量周期", value: mode + (cycle.calibrated ? " · 已校准" : ""))
+                    .accessibilityIdentifier("trafficCycle")
                 if cycle.start != nil || cycle.end != nil {
                     Pair("本期开始", cycle.start?.formatted(date: .numeric, time: .shortened),
                          "本期结束", cycle.end?.formatted(date: .numeric, time: .shortened))
@@ -250,6 +254,15 @@ struct MachineInformation: View, Equatable {
                      "开机时间", boot.formatted(date: .numeric, time: .shortened))
             }
             if server.metrics[.swap_total] == 0 { LabeledContent("交换空间", value: "未启用").font(.subheadline) }
+            if let sensors = server.sensors, !sensors.isEmpty {
+                Divider()
+                Text("传感器温度").foregroundStyle(.secondary).font(.footnote)
+                ForEach(sensors.indices, id: \.self) { index in
+                    let sensor = sensors[index]
+                    LabeledContent(sensor.name, value: Format.decimal(sensor.temperature) + " ℃")
+                        .font(.subheadline).monospacedDigit()
+                }
+            }
             if let devices = server.devices, !devices.isEmpty {
                 Divider()
                 Text("GPU").foregroundStyle(.secondary).font(.footnote)

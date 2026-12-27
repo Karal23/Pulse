@@ -110,7 +110,11 @@ struct LinesView: View {
         .alert("线路采样", isPresented: $showInfo) {
             Button("好") {}
         } message: {
-            Text("上方每根柱子代表一个时段内发生丢包的线路数。轻点或横滑可以回看该时段。当前只统计在线服务器，历史保留离线前的记录，缺测不计。\n\n每台服务器单独绘制延迟曲线，下方色带表示丢包。至少有 5 段有效读数，且延迟比本机这条线路的中位数升高至少 20 ms 和 25% 时显示上箭头。")
+            if cluster.members.allSatisfy({ $0.backend == .nezha }) {
+                Text("每条曲线显示一条线路的分钟平均延迟。至少有 5 段读数，且延迟比本机这条线路的中位数升高至少 20 ms 和 25% 时显示上箭头。")
+            } else {
+                Text("上方每根柱子代表一个时段内发生丢包的线路数。轻点或横滑可以回看该时段。当前只统计在线服务器，历史保留离线前的记录，缺测不计。\n\n每台服务器单独绘制延迟曲线，下方色带表示丢包。至少有 5 段有效读数，且延迟比本机这条线路的中位数升高至少 20 ms 和 25% 时显示上箭头。")
+            }
         }
         .refreshable {
             selection = nil
@@ -167,7 +171,25 @@ struct LinesView: View {
         return start.formatted(date: style, time: .shortened) + " – " + end.formatted(date: .omitted, time: .shortened)
     }
 
-    private func controls(_ visible: LineSurvey) -> some View {
+    @ViewBuilder private func controls(_ visible: LineSurvey) -> some View {
+        if !visible.lines.isEmpty && visible.lines.allSatisfy({ $0.server.backend == .nezha }) {
+            let elevated = visible.lines.count(where: \.elevated)
+            HStack {
+                Text("\(visible.lines.count) 条线路").font(.title3.bold()).marked(theme.design.skin)
+                if elevated > 0 {
+                    Text("\(elevated) 条延迟升高").foregroundStyle(Color.amber)
+                }
+                Spacer()
+                Text("近 \(snapshot.window.hours) 小时").foregroundStyle(.secondary)
+            }
+            .font(.subheadline).monospacedDigit().frame(minHeight: 42)
+            .accessibilityElement(children: .combine).accessibilityIdentifier("latencyCoverage")
+        } else {
+            lossControls(visible)
+        }
+    }
+
+    private func lossControls(_ visible: LineSurvey) -> some View {
         let coverage = selected.flatMap { visible.history.indices.contains($0) ? visible.history[$0] : nil } ?? visible.current
         let count = visible.lossImpact(at: selected).hosts
         let title = coverage.observed == 0 ? "暂无丢包读数" : count > 0 ? "\(count) 台有丢包" : "未发现丢包"
@@ -265,7 +287,7 @@ private struct ServerLines: View {
                         Text("暂无读数")
                     } else if !stacked {
                         Text("延迟").frame(width: 69, alignment: .trailing)
-                        Text("丢包率").frame(width: 51, alignment: .trailing)
+                        if server.backend != .nezha { Text("丢包率").frame(width: 51, alignment: .trailing) }
                     }
                 }
                 .font(.footnote.weight(.medium)).foregroundStyle(.secondary)
@@ -299,7 +321,8 @@ private struct ServerLines: View {
         let historical = !line.active && selected == nil
         let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
                              : AnyLayout(HStackLayout(spacing: 5))
-        let details = historical ? "仅历史" : "延迟 " + ping + "，丢包率 " + loss
+        let latencyOnly = server.backend == .nezha
+        let details = historical ? "仅历史" : "延迟 " + ping + (latencyOnly ? "" : "，丢包率 " + loss)
         return layout {
             Text(name).font(.subheadline.weight(.medium)).foregroundStyle(.primary)
                 .lineLimit(stacked ? nil : 2).truncationMode(.middle)
@@ -316,7 +339,7 @@ private struct ServerLines: View {
                         SampleBand(values: line.history, selection: selected).frame(height: 12)
                     }
                 }
-                .frame(width: stacked ? nil : 62)
+                .frame(width: stacked ? nil : latencyOnly ? 118 : 62)
             }
             if historical {
                 Text("仅历史").font(.footnote).foregroundStyle(.secondary)
@@ -329,9 +352,11 @@ private struct ServerLines: View {
                 }
                 .foregroundStyle(lost ? Color.alertRed : rise ? Color.amber : Color.primary)
                 .frame(width: stacked ? nil : 69, alignment: .trailing)
-                Text((stacked ? "丢包率 " : "") + loss)
-                    .foregroundStyle(lost ? Color.alertRed : (reading.loss ?? 0) > 0 ? Color.amber : Color.secondary)
-                    .frame(width: stacked ? nil : 51, alignment: .trailing)
+                if !latencyOnly {
+                    Text((stacked ? "丢包率 " : "") + loss)
+                        .foregroundStyle(lost ? Color.alertRed : (reading.loss ?? 0) > 0 ? Color.amber : Color.secondary)
+                        .frame(width: stacked ? nil : 51, alignment: .trailing)
+                }
             }
         }
         .font(.system(.subheadline, design: .rounded, weight: .semibold))

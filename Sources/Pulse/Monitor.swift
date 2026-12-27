@@ -74,8 +74,12 @@ final class Monitor {
         let configuration = URLSessionConfiguration.ephemeral
         #if DEBUG && (targetEnvironment(simulator) || os(Android))
         configuration.protocolClasses = [PreviewProtocol.self]
-        #endif
+        var previewClient = PanelClient(configuration: configuration)
+        previewClient.previewFrame = NezhaPreview.frame
+        client = previewClient
+        #else
         client = PanelClient(configuration: configuration)
+        #endif
         do { replaceSession(try PanelKeychain.load()) }
         catch { storageError = PanelError.message(for: error) }
     }
@@ -246,8 +250,12 @@ final class Monitor {
     private func updateFeed(_ data: Dashboard, for source: Source) {
         let url = source.panel.url
         let ids = source.panel.backend == .cf ? data.servers.map(\.id).sorted() : []
-        let next = Feed(panel: source.panel, ids: ids, retention: data.servers.first?.historyDays)
-        let enabled = source.panel.backend == .cf ? (1...500).contains(ids.count) : !data.servers.isEmpty
+        let next = Feed(panel: source.panel, ids: ids, retention: data.servers.first?.historyDays, nezhaV1: data.nezhaV1)
+        let enabled: Bool
+        if source.panel.backend == .cf { enabled = (1...500).contains(ids.count) }
+        else if source.panel.backend == .nezha && !data.nezhaV1 && source.panel.account?.isViewer == false {
+            enabled = false // API tokens have HTTP access only on the default API.
+        } else { enabled = !data.servers.isEmpty }
         if enabled && feeds[url] != next { feeds[url] = next }
         if !enabled && feeds[url] != nil { feeds[url] = nil }
     }
@@ -337,6 +345,7 @@ final class Monitor {
         let panel: Panel
         let ids: [String]
         let retention: Int?
+        let nezhaV1: Bool
     }
 
     func feed(for panel: Panel) -> Feed? { failures[panel.url] == nil ? feeds[panel.url] : nil }
@@ -347,7 +356,7 @@ final class Monitor {
         var delay = 5
         while !Task.isCancelled, feed == self.feed(for: feed.panel) {
             do {
-                try await client.listen(feed.panel, ids: feed.ids, retention: feed.retention) { change in
+                try await client.listen(feed.panel, ids: feed.ids, retention: feed.retention, nezhaV1: feed.nezhaV1) { change in
                     await self.apply(change, from: feed)
                 }
             } catch {

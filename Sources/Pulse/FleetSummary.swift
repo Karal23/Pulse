@@ -207,9 +207,10 @@ struct NetworkTotals: View {
     @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
-        let total = cluster.monthlyTraffic
+        let total = cluster.networkTraffic
         let detail = total.bytes.map {
-            cluster.trafficPeriod + (total.complete ? "收发 " : "收发（部分）") + Format.bytes($0, base: cluster.trafficBase)
+            (total.cumulative ? "累计" : cluster.trafficPeriod) +
+                (total.complete ? "收发 " : "收发（部分）") + Format.bytes($0, base: cluster.trafficBase)
         }
         let layout = type >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
                                       : AnyLayout(HStackLayout(alignment: .top, spacing: 20))

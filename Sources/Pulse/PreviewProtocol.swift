@@ -48,6 +48,10 @@ final class PreviewProtocol: URLProtocol {
     private func respond() {
         let url = request.url!
         let host = url.host()
+        if let reply = NezhaPreview.response(request) {
+            finish(status: reply.0, data: reply.1, headers: reply.2)
+            return
+        }
         if let host, let reply = PanelPreview.response(host: host, request: request) {
             finish(status: reply.0, data: reply.1, headers: reply.2)
             return

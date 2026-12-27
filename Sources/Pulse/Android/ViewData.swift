@@ -29,7 +29,7 @@ import PulseCore
                             "combined": monitor.combined, "session": monitor.sessionID.uuidString]
         root["selected"] = monitor.panel?.url.absoluteString
         root["manager"] = !monitor.combined && monitor.panel.map { monitor.admin != nil || NodeManager(client: monitor.client, panel: $0) != nil } == true
-        root["problem"] = monitor.problem?.localizedDescription
+        root["problem"] = monitor.problem.map { monitor.panel?.message(for: $0) ?? $0.localizedDescription }
         if monitor.combined, !monitor.failures.isEmpty { root["partial"] = monitor.scopeSubtitle(fallback: "") }
         guard let snapshot = monitor.snapshot else { return root }
         let dashboard = snapshot.dashboard, scope = snapshot.cluster, survey = snapshot.survey
@@ -42,8 +42,9 @@ import PulseCore
         root["monthlyTitle"] = scope.members.contains { $0.backend != .cf } ? "本期流量" : "本月流量"
         root["online"] = scope.online.count
         root["alert"] = scope.attention.count
-        let traffic = scope.monthlyTraffic
-        root["monthly"] = traffic.bytes
+        let traffic = scope.networkTraffic
+        if traffic.cumulative { root["cumulative"] = traffic.bytes }
+        else { root["monthly"] = traffic.bytes }
         root["monthlyPartial"] = traffic.bytes != nil && !traffic.complete
         root["remaining"] = plan.remaining
         root["limited"] = plan.limited
@@ -76,6 +77,7 @@ import PulseCore
                 row["week"] = switch panel.backend {
                 case .cf: panel.account != nil || !panel.password.isEmpty
                 case .monitor: (server.historyDays ?? 0) >= 7
+                case .nezha: false
                 case .komari, .lite: true
                 }
             }
@@ -107,6 +109,7 @@ import PulseCore
             "online": server.isOnline(at: scope.date), "alert": metrics.needsAttention,
             "group": server.groupKey, "base": plan.trafficBase, "traffic": plan.showsTraffic,
             "expiry": plan.showsExpiry, "method": plan.method.rawValue]
+        if server.backend == .nezha { row["latencyOnly"] = true }
         row["os"] = server.os
         row["kernel"] = server.kernel
         row["arch"] = server.arch
@@ -126,6 +129,7 @@ import PulseCore
         row["reportInterval"] = server.reportInterval
         row["socketInterval"] = server.socketInterval
         row["graphics"] = metrics.graphics
+        row["sensors"] = server.sensors?.map { ["name": $0.name, "temperature": $0.temperature] as Object }
         row["devices"] = server.devices?.map { device -> Object in
             var item: Object = ["name": device.name]
             item["utilization"] = device.utilization
@@ -137,7 +141,8 @@ import PulseCore
         row["booted"] = server.bootedAt?.timeIntervalSince1970
         for (key, metric) in measurements { row[key] = metrics.value(metric) }
         for field in Measurements.Field.allCases {
-            if !plan.showsTraffic && [.net_rx, .net_tx, .net_rx_monthly, .net_tx_monthly].contains(field) { continue }
+            if !plan.showsTraffic && server.backend != .nezha &&
+                [.net_rx, .net_tx, .net_rx_monthly, .net_tx_monthly].contains(field) { continue }
             row[field.rawValue] = metrics[field]
         }
         for (key, reading) in otherReadings { row[key] = metrics.reading(reading) }
@@ -206,7 +211,10 @@ import PulseCore
             var item: Object = ["probe": probe.rawValue, "label": server.name(for: probe, on: dashboard),
              "ping": window.samples.map { $0.metrics.value(.ping(probe)) },
              "loss": window.samples.map { $0.metrics.value(.loss(probe)) }]
-            let distribution = window.trends[.ping(probe)]?.latencyDistribution
+            let trend = window.trends[.ping(probe)]
+            let distribution = trend?.latencyDistribution
+            item["mean"] = trend?.mean
+            item["peak"] = trend?.peak?.value
             item["median"] = distribution?.median
             item["p95"] = distribution?.p95
             return item

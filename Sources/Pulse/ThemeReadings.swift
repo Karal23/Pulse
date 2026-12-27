@@ -239,15 +239,21 @@ struct CardInstruments: View {
         let probes = metrics?.activeProbes ?? []
         let ping = server == nil ? 42 : probes.compactMap { metrics?.value(.ping($0)) }.max()
         let loss = server == nil ? 0 : probes.compactMap { metrics?.value(.loss($0)) }.max()
+        let latencyOnly = server?.backend == .nezha
+        let delay = ping.map { Format.decimal($0, digits: 0) + " ms" } ?? "—"
         let layout = type >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
                                       : AnyLayout(HStackLayout(spacing: 5))
         return layout {
             HStack(spacing: 4) {
                 Image(systemName: "waveform.path.ecg").font(.caption2)
-                Text(ping.map { Format.decimal($0, digits: 0) + " ms" } ?? "—")
+                Text(latencyOnly ? "最高延迟" : delay)
             }
             if type < .xxLarge { Spacer(minLength: 0) }
-            Text("丢包 " + Format.percent(loss, digits: 1)).foregroundStyle((loss ?? 0) > 0 ? Color.amber : .secondary)
+            if latencyOnly {
+                Text(delay)
+            } else {
+                Text("丢包 " + Format.percent(loss, digits: 1)).foregroundStyle((loss ?? 0) > 0 ? Color.amber : .secondary)
+            }
         }
         .font(grid ? .caption : .footnote).monospacedDigit().lineLimit(1).minimumScaleFactor(0.76)
         .foregroundStyle(.secondary)

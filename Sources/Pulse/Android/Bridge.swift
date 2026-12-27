@@ -119,6 +119,10 @@ typealias Object = [String: Any]
                !monitor.sessionExpired, monitor.storageError == nil, sessionAtStart == monitor.sessionID {
                 return [:]
             }
+        case "identify":
+            let input = try Panel(address: args["address"] ?? "", userAgent: args["agent"] ?? "")
+            let (panel, _) = try await monitor.client.identify(input, forLogin: true)
+            return ["loginBackend": panel.backend.rawValue]
         case "connect":
             let kind = PanelKind(rawValue: args["backend"] ?? "")
             let login = args["login"] == "true"
@@ -136,11 +140,18 @@ typealias Object = [String: Any]
             }
             var initial: Dashboard?
             if kind == nil { (panel, initial) = try await monitor.client.identify(panel, forLogin: login) }
+            if panel.backend == .nezha && login && kind == nil {
+                return ["loginBackend": panel.backend.rawValue]
+            }
             if login {
                 panel = try await monitor.client.login(panel, username: args["user"] ?? "",
-                    password: args["credential"] ?? "", code: args["code"] ?? "", apiKey: args["apiKey"] == "true")
+                    password: args["credential"] ?? "", code: args["code"] ?? "", apiKey: args["apiKey"] == "true",
+                    viewer: args["viewer"] == "true")
             }
-            try await monitor.connect(panel, replacing: editing?.url, initial: initial)
+            do { try await monitor.connect(panel, replacing: editing?.url, initial: initial) }
+            catch PanelError.access where panel.backend == .nezha && panel.account == nil {
+                return ["loginBackend": panel.backend.rawValue]
+            }
         case "pin":
             monitor.togglePin(key)
         case "select":

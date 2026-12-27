@@ -50,10 +50,21 @@ package struct Cluster: Sendable {
     // Directional counters can be absent independently. Keep the reported
     // portion, including each offline machine's last known reading.
     package var monthlyTraffic: (bytes: Double?, complete: Bool) {
-        let visible = members.filter(\.plan.showsTraffic)
+        let visible = members.filter { $0.plan.showsTraffic || $0.backend == .nezha }
         let values = visible.flatMap { [$0.metrics[.net_rx_monthly], $0.metrics[.net_tx_monthly]] }
             .compactMap { $0 }
         return (values.isEmpty ? nil : values.reduce(0, +), values.count == visible.count * 2)
+    }
+
+    // Nezha's cycle rules do not split traffic by direction. Its cumulative
+    // counters are useful on their own, but never add them to period totals.
+    package var networkTraffic: (bytes: Double?, complete: Bool, cumulative: Bool) {
+        guard !members.isEmpty, members.allSatisfy({ $0.backend == .nezha }) else {
+            let period = monthlyTraffic
+            return (period.bytes, period.complete, false)
+        }
+        let counters = members.flatMap { [$0.metrics[.net_rx], $0.metrics[.net_tx]] }.compactMap { $0 }
+        return (counters.isEmpty ? nil : counters.reduce(0, +), counters.count == members.count * 2, true)
     }
 
     package var regions: [(code: String, online: Int, count: Int)] {

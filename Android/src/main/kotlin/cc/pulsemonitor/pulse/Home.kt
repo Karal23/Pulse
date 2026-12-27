@@ -152,7 +152,7 @@ internal fun Home(
                                 )
                         }
                     }
-                if (block == "totals" && (data.optInt("online") > 0 || data.has("monthly")))
+                if (block == "totals" && (data.optInt("online") > 0 || data.has("monthly") || data.has("cumulative")))
                     item("totals") {
                         FlowRow(
                             Modifier.fillMaxWidth()
@@ -166,11 +166,11 @@ internal fun Home(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                             maxItemsInEachRow = if (wideType) 1 else 3,
                         ) {
-                            listOf("down", "up", "monthly").forEach { key ->
-                                val flow = key != "monthly"
+                            listOf("down", "up", if (data.has("cumulative")) "cumulative" else "monthly").forEach { key ->
+                                val flow = key == "down" || key == "up"
                                 FlowRow(
                                     Modifier.weight(1f).press {
-                                        compare(if (flow) "network" else "plans", 0)
+                                        compare(if (key == "monthly") "plans" else "network", 0)
                                     },
                                     maxItemsInEachRow = if (wideType) 2 else 1,
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -189,7 +189,9 @@ internal fun Home(
                                             )
                                         Label(
                                             directions[key]
-                                                ?: if (data.flag("monthlyPartial")) "流量·部分"
+                                                ?: if (key == "cumulative") {
+                                                    if (data.flag("monthlyPartial")) "累计·部分" else "累计收发"
+                                                } else if (data.flag("monthlyPartial")) "流量·部分"
                                                 else data.str("monthlyTitle"),
                                             14,
                                             if (p.skin != null) p.text else p.muted,

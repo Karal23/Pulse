@@ -228,7 +228,8 @@ struct Overview: View {
                     } description: {
                         Text(monitor.problem?.localizedDescription ?? (monitor.combined
                             ? "请在面板设置中检查各面板的访问权限。" : panel.account == nil
-                            ? "如有隐藏的服务器，请登录面板。" : panel.account?.usesAPIKey == true
+                            ? "如有隐藏的服务器，请登录面板。" : panel.backend == .nezha
+                            ? "当前没有可见的服务器，请检查 Nezha Zero 面板。" : panel.account?.usesAPIKey == true
                             ? "需要管理服务器时，请改用账号密码登录。" : "在「管理」中添加第一台服务器。"))
                     } actions: {
                         Button("刷新") { Task { await monitor.refresh() } }.disabled(monitor.refreshing)
@@ -241,7 +242,7 @@ struct Overview: View {
                             Label("无法读取面板", systemImage: "wifi.exclamationmark")
                         }
                     } description: {
-                        Text(problem.localizedDescription)
+                        Text(panel.message(for: problem))
                     } actions: {
                         let canLogin = !monitor.combined && problem == .access && panel.account == nil
                         Button(canLogin ? "登录面板" : "面板设置") {
@@ -285,7 +286,7 @@ private struct PanelCollection: View {
                                 Text(entry.panel.title).foregroundStyle(.primary)
                                 Text(entry.panel.backend.title).font(.footnote).foregroundStyle(.secondary)
                                 if let problem = monitor.failures[entry.id] {
-                                    Text(problem.localizedDescription).font(.footnote).foregroundStyle(Color.amber)
+                                    Text(entry.panel.message(for: problem)).font(.footnote).foregroundStyle(Color.amber)
                                 }
                             }
                             Spacer()

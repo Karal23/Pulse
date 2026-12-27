@@ -97,6 +97,15 @@ package struct ServicePlan: Equatable, Sendable {
         if config.flag("show_tf") == false { limit = nil; showsTraffic = false }
     }
 
+    // Nezha's cumulative network counters are independent of its optional
+    // cycle alert. Only advertise a plan when the panel supplied one.
+    mutating func applyNezhaRule(limit: Double?, used: Double?) {
+        self.limit = limit
+        billedBytes = used
+        showsTraffic = limit != nil && used != nil
+        showsExpiry = expiry != nil
+    }
+
     package func daysLeft(at date: Date) -> Int? {
         guard let expiry else { return nil }
         let start = Self.calendar.startOfDay(for: date)

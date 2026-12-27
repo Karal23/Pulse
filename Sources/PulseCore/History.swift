@@ -160,7 +160,7 @@ package struct HistoryWindow: Sendable {
         var rows = history.filter { range.contains($0.date) }
         // Count a live report only once, keeping any extra fields stored at that time.
         var liveDate: Date?
-        if let last = rows.last, let date = server.lastUpdated, date >= last.date {
+        if server.backend != .nezha, let last = rows.last, let date = server.lastUpdated, date >= last.date {
             var metrics = server.metrics
             // The hub has no instantaneous probe reading. The loss value
             // attached to its live server is an hour summary, not a bucket.
@@ -180,7 +180,7 @@ package struct HistoryWindow: Sendable {
         samples = rows
         // The history request can finish with a newer observation than the
         // dashboard. Its last row supplies both the readout and end marker.
-        let last = rows.last?.metrics ?? server.metrics
+        let last = server.backend == .nezha ? server.metrics : rows.last?.metrics ?? server.metrics
         let probesNow = probeSummary ?? server.metrics
         latest = server.backend == .cf ? last : last.withLatestProbes(from: probesNow)
         latestDate = rows.last?.date ?? server.lastUpdated

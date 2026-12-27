@@ -125,6 +125,8 @@ internal fun Detail(
         }
     }
     val online = node.flag("online")
+    val resourceCursor = cursor.takeUnless { node.flag("latencyOnly") }
+    val resourceDates = if (node.flag("latencyOnly")) emptyList() else dates
     val pins = node.flag("pinned")
     val warning = node.str("attention")
     val order =
@@ -267,7 +269,7 @@ internal fun Detail(
             items(order, key = { it }) { key ->
                 when (key) {
                     "resources" ->
-                        Summary(node, data, dates, cursor, inspect, "plan" in order) {
+                        Summary(node, data, resourceDates, resourceCursor, inspect, "plan" in order) {
                             planExpanded = true
                             scope.launch { list.animateScrollToItem(order.indexOf("plan")) }
                         }
@@ -287,7 +289,7 @@ internal fun Detail(
                     "plan" -> Subscription(node, planExpanded) { planExpanded = !planExpanded }
                     "machine" ->
                         Column(verticalArrangement = Arrangement.spacedBy(13.dp)) {
-                            ActivityReadings(node, data, dates, cursor, inspect)
+                            ActivityReadings(node, data, resourceDates, resourceCursor, inspect)
                             Equipment(node, now)
                         }
                 }
@@ -516,6 +518,7 @@ private fun ProbeCard(
         }
     val active = lines.indexOfFirst { it.str("probe") == selected }.takeIf { it >= 0 }
     val stacked = LocalDensity.current.fontScale > 1.18f
+    val showLoss = !node.flag("latencyOnly")
     val lossHeading = if (node.str("kind") == "极简探针" && cursor == null) "区间丢包率" else "丢包率"
     val low = data?.num("latencyMin")
     val high = data?.num("latencyMax")
@@ -530,7 +533,7 @@ private fun ProbeCard(
                 ) {
                     Label("概览采样 · " + origin.range, 13, p.muted)
                     val delay = latencyText(origin.latency, origin.loss)
-                    Label("延迟 " + delay + " · 丢包 " + percent(origin.loss, 1), 15, p.text, medium)
+                    Label("延迟 " + delay + if (showLoss) " · 丢包 " + percent(origin.loss, 1) else "", 15, p.text, medium)
                     Label(
                         if (cursor != null) "单机历史 · " + timeText(dates[cursor])
                         else "该时段没有单机历史，以下为最新读数。",
@@ -554,7 +557,7 @@ private fun ProbeCard(
                         modifier = Modifier.width(78.dp),
                         align = TextAlign.End,
                     )
-                    Label(
+                    if (showLoss) Label(
                         lossHeading,
                         if (lossHeading.length > 3) 12 else 13,
                         p.muted,
@@ -615,7 +618,7 @@ private fun ProbeCard(
                                 Modifier.width(78.dp),
                                 align = TextAlign.End,
                             )
-                            Label(
+                            if (showLoss) Label(
                                 percent(loss, 1),
                                 15,
                                 lossInk,
@@ -631,15 +634,17 @@ private fun ProbeCard(
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Label("延迟 " + delay, 14, latencyInk, medium)
-                            Label(lossHeading + " " + percent(loss, 1), 14, lossInk, medium)
+                            if (showLoss) Label(lossHeading + " " + percent(loss, 1), 14, lossInk, medium)
                         }
                     }
                 }
             }
-            AnimatedVisibility(active != null) {
-                val line = active?.let { lines[it] }
+            val selectedLine = active?.let { lines[it] }
+            AnimatedVisibility(selectedLine?.has("mean") == true) {
+                val line = selectedLine ?: return@AnimatedVisibility
                 Label(
-                    "延迟中位数 ${decimal(line?.num("median"))} ms    P95 ${decimal(line?.num("p95"))} ms",
+                    if (line.has("p95")) "延迟中位数 ${decimal(line.num("median"))} ms    P95 ${decimal(line.num("p95"))} ms"
+                    else "平均延迟 ${decimal(line.num("mean"))} ms    峰值 ${decimal(line.num("peak"))} ms",
                     13,
                     p.muted,
                     modifier = Modifier.padding(vertical = 7.dp),
@@ -658,7 +663,7 @@ private fun ProbeCard(
                     select = inspect,
                     timestamps = dates,
                 )
-                Column(Modifier.fillMaxWidth().scrub(dates.size, inspect, dates)) {
+                if (showLoss) Column(Modifier.fillMaxWidth().scrub(dates.size, inspect, dates)) {
                     losses.forEachIndexed { i, values ->
                         LossStrip(values, p.lines[i % p.lines.size], cursor)
                     }
@@ -689,6 +694,11 @@ private fun Equipment(node: RowData, now: Double?) {
                     val total = node.num(key + "_total") ?: continue
                     val used = node.num(key + "_used")?.let { bytes(it * 1048576) + " / " } ?: ""
                     if (total > 0) add(title to (used + bytes(total * 1048576)))
+                }
+            }
+            fields("传感器温度") {
+                node.rows("sensors").forEach { item ->
+                    add(item.str("name") to decimal(item.num("temperature")) + " ℃")
                 }
             }
             fields("图形处理器") {
