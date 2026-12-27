@@ -1,12 +1,14 @@
-# Pulse Lab · Android
+# Pulse · Android
 
-这个实验保留 iPhone 版的页面结构、卡片比例、指标颜色、图表交互和可收起的浮动导航。界面使用 [Kotlin 和 Jetpack Compose](https://developer.android.com/compose)，支持 Android 9 及以上的 arm64-v8a 和 x86_64 设备。字体、输入法、返回手势、文件选择器和部分弹窗由 Android 系统提供。
+从 [GitHub Releases](https://github.com/Karal23/Pulse/releases/latest) 下载已签名的 APK，支持 Android 9 及以上的 arm64-v8a 和 x86_64 设备。正式版的应用标识是 `cc.pulsemonitor.pulse`，可以和 Pulse Lab 并存。首次安装要重新添加面板，使用中的自定义主题可从 Pulse Lab 导出后导入。
+
+界面使用 [Kotlin 和 Jetpack Compose](https://developer.android.com/compose)，保留 iPhone 版的页面结构、卡片比例、指标颜色、图表交互和可收起的浮动导航。字体、输入法、返回手势、文件选择器和部分弹窗由 Android 系统提供。
 
 ## 可以体验什么
 
 - 自行添加 CF-Server-Monitor、Komari、极简探针和 [Lite 2.4.0](https://github.com/nuomiiiii/Lite/releases/tag/2.4.0)，切换访客与登录身份，或在「全部面板」汇总。面板凭据单独存储，使用 Android Keystore 保护本机密钥。
 - 在总览查看流量、到期和需要关注的主机。按指标对比服务器，从线路页选中时段后进入单机，查看同一时刻的延迟、丢包、CPU、内存和网速。具体数据取决于面板与访问权限。
-- 「外观」和设置中提供[主题与布局](../Themes/README.md)，直接粘贴 GitHub 公开仓库地址即可导入。也可以和 iOS 实验版交换本地主题文件。
+- 「外观」和设置中提供[主题与布局](../Themes/README.md)，直接粘贴 GitHub 公开仓库地址即可导入。也可以和 iPhone 版交换本地主题文件。
 - 登录有管理权限的单个面板后，可编辑站点、添加和编辑服务器，或在服务器行末菜单中确认删除。访客和「全部面板」不显示管理入口。保存会实际修改所连接的面板，请优先使用测试环境。
 - CF 支持服务器排序、Cloudflare 用量、上报时段、探测地址、流量与到期提醒、离线及资源告警。通知沿用站点已有渠道，App 只显示渠道和访问保护状态，不提供通知密钥及只读口令的修改入口。
 - Komari、Lite 和极简探针支持给单台服务器分配或取消面板中已有的探测任务。

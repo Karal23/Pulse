@@ -2,32 +2,38 @@
 
 Pulse 是一款原生服务器监控客户端。把 CF-Server-Monitor、Komari、极简探针和 Lite 接到一起，在总览里看哪台机器离线、流量还剩多少、哪台即将到期。点进一台服务器，可以把资源、网速和线路对齐到同一时刻回看。
 
-**[下载未签名 IPA](https://github.com/Karal23/Pulse/releases/latest)** · [兼容性](#面板兼容性) · [截图](#界面预览) · [导入主题](#主题与布局) · [指南](docs/guide.md)
+**[下载 IPA 和 APK](https://github.com/Karal23/Pulse/releases/latest)** · [兼容性](#面板兼容性) · [截图](#界面预览) · [导入主题](#主题与布局) · [指南](docs/guide.md)
 
-**版本说明**　已发布的 iPhone 版 6.0.1 支持 CF-Server-Monitor、Komari 和极简探针。新增的 [Lite](#lite) 和 [手绘主题](#主题与布局) 可在当前 iOS 与 [Android](Android/README.md) 开发版中体验，尚未包含在 6.0.1 的 IPA 中。
+**Pulse 7.0.0** 带来 [Android 原生客户端](Android/README.md)、[Lite 支持](#lite)和[自定义主题](#主题与布局)。iPhone 和 Android 可以导入同一个主题包。
 
-![开发版汇总四个面板的在线状态、流量与到期时间，右侧打开面板切换菜单](docs/screenshots/multi-panel.webp)
+![Pulse 汇总四个面板的在线状态、流量与到期时间，右侧打开面板切换菜单](docs/screenshots/multi-panel.webp)
 
 ## 面板兼容性
 
-Pulse 直接访问面板 API。下表列出对接的**面板服务端版本**，服务器上的采集 Agent 另有版本号。前三项在 iPhone 版 6.0.0 实际连接验证过，6.0.1 仅修正图标打包。Lite 对应开发版。
+Pulse 直接访问面板 API。下表列出对接的**面板服务端版本**，服务器上的采集 Agent 另有版本号。前三项在 iPhone 版 6.0.0 实际连接验证过，Lite 从 7.0.0 起支持。
 
 | 面板 | 服务端版本 | 私有面板的访问方式 |
 | --- | --- | --- |
 | [CF-Server-Monitor](https://github.com/huilang-me/CF-Server-Monitor) | [2.8.8 Beta3](https://github.com/huilang-me/CF-Server-Monitor/blob/9e21fa8c9a804bb2332dcc8ef833cab4f23a2c6c/version.json) | 只读 App 口令或面板账号 |
 | [Komari](https://github.com/komari-monitor/komari) | [1.7.0](https://github.com/komari-monitor/komari/releases/tag/1.7.0) | 账号密码，支持两步验证。也可用系统 API Key 查看 |
 | [极简探针](https://github.com/monitor-probe/monitor) | [v1.6.1](https://github.com/monitor-probe/monitor/releases/tag/v1.6.1) | 应急密码 |
-| [Lite](https://github.com/nuomiiiii/Lite)（开发版） | [2.4.0](https://github.com/nuomiiiii/Lite/releases/tag/2.4.0) | 账号密码，支持两步验证。也可用系统 API Key 查看 |
+| [Lite](https://github.com/nuomiiiii/Lite) | [2.4.0](https://github.com/nuomiiiii/Lite/releases/tag/2.4.0) | 账号密码，支持两步验证。也可用系统 API Key 查看 |
 
 CF 的实测环境基于上述版本做过定制，线上验证限于访客读取。版本号仅表示验证范围。**面板升级或二次开发可能改变接口**，影响登录、实时更新、历史记录或管理操作。反馈问题时请附上 Pulse 和面板的版本号，并隐去真实地址、账号和凭据。
 
 ## 安装与连接
 
-1. 在 [Releases](https://github.com/Karal23/Pulse/releases) 下载 IPA，自行签名安装。需要 **iOS 26.0 或更高版本** 的 iPhone。可用同一版本的 `SHA256SUMS` 核对签名前的文件。
-2. 输入自己的域名或 HTTPS 地址，保留反向代理的路径前缀。默认自动识别面板类型，也可[手动选择](docs/screenshots/connection.webp)。公开面板直接点「连接面板」，私有面板按上表选择身份。
-3. 在总览右上角点叠层图标添加或切换面板。选「全部面板」跨站查看，点服务器进入它所属面板的详情。管理时先切回单个面板，再用管理身份登录。
+在 [Releases](https://github.com/Karal23/Pulse/releases/latest) 选择安装包。可用同一版本的 `SHA256SUMS` 核对下载文件。
 
-**从 5.x 升级时**，请沿用原签名团队、包标识与钥匙串权限，以便读取之前的面板和置顶记录。保存多面板配置后，5.x 无法读取新版配置。[连接、切换与升级说明](docs/guide.md#开始使用)
+| 平台 | 系统要求 | 安装方式 |
+| --- | --- | --- |
+| iPhone | iOS 26.0 及以上 | 下载未签名 IPA，自行签名安装。更新时沿用原签名团队、包标识和钥匙串权限 |
+| Android | Android 9 及以上，arm64-v8a 或 x86_64 | 下载已签名 APK 安装。与 Pulse Lab 可并存，面板和主题需单独配置 |
+
+1. 输入自己的域名或 HTTPS 地址，保留反向代理的路径前缀。默认自动识别面板类型，也可[手动选择](docs/screenshots/connection.webp)。公开面板直接点「连接面板」，私有面板按上表选择身份。
+2. 在总览右上角点叠层图标添加或切换面板。选「全部面板」跨站查看，点服务器进入它所属面板的详情。管理时先切回单个面板，再用管理身份登录。
+
+**从 5.x 升级时**，保存多面板配置后，5.x 无法读取新版配置。[连接、切换与升级说明](docs/guide.md#开始使用)
 
 ## 界面预览
 
@@ -71,7 +77,7 @@ CF 的实测环境基于上述版本做过定制，线上验证限于访客读�
 
 ## 主题与布局
 
-iOS 和 Android 开发版可以使用同一个主题包。「极光手帐」把总览换成格纸上的双列手绘卡片。切换深色外观，山间的太阳也会换成月亮和星星。
+「极光手帐」把总览换成格纸上的双列手绘卡片。切换深色外观，山间的太阳也会换成月亮和星星。
 
 1. 从连接页的「外观」或面板的「设置」进入「主题与布局」。
 2. 在「我的主题」粘贴[极光手帐的仓库地址](https://github.com/Karal23/Pulse-Themes)或下面的简写，点「导入」。

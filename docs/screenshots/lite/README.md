@@ -2,7 +2,7 @@
 
 [首页](../../../README.md) · [CF](../cf-server-monitor/) · [Komari](../komari/) · [极简探针](../monitor/) · [主题与布局](../themes/)
 
-开发版 · [Lite 2.4.0](https://github.com/nuomiiiii/Lite/releases/tag/2.4.0) · iPhone 模拟器演示数据
+7.0.0 · [Lite 2.4.0](https://github.com/nuomiiiii/Lite/releases/tag/2.4.0) · iPhone 模拟器演示数据
 
 ## 集群总览与单机详情
 
