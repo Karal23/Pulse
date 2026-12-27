@@ -33,7 +33,34 @@ internal data class LineFocus(
 internal data class LineSelection(val snapshot: RowData, val index: Int)
 
 internal fun RowData.reading(key: String, cursor: Int?): Double? =
-    if (cursor == null) num(key) else series(key + "History").getOrNull(cursor)
+    if (cursor == null) num(key)
+    else optJSONArray(key + "History")?.optDouble(cursor, Double.NaN)?.takeIf(Double::isFinite)
+
+internal data class LossCoverage(
+    val hosts: Int,
+    val affected: Int,
+    val observed: Int,
+    val fullLoss: Int,
+)
+
+// PulseCore omits live readings for inactive probes. An absent reading is not zero loss.
+internal fun lossCoverage(groups: List<List<RowData>>, cursor: Int?): LossCoverage {
+    var hosts = 0
+    var affected = 0
+    var observed = 0
+    var fullLoss = 0
+    for (group in groups) {
+        val before = affected
+        for (line in group) {
+            val loss = line.reading("loss", cursor) ?: continue
+            observed++
+            if (loss > 0) affected++
+            if (loss >= 100) fullLoss++
+        }
+        if (affected > before) hosts++
+    }
+    return LossCoverage(hosts, affected, observed, fullLoss)
+}
 
 @Composable
 internal fun Lines(
@@ -51,10 +78,13 @@ internal fun Lines(
     val data = selected?.snapshot ?: live
     val cursor = selected?.index
     val haptics = LocalHapticFeedback.current
-    fun select(index: Int?) {
-        if (index == cursor) return
-        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        choose(index?.let { LineSelection(data, it) })
+    // History can arrive after the first composition. Capture the snapshot visible
+    // when the gesture starts, then stay on it as live readings refresh.
+    val callback by rememberUpdatedState { index: Int ->
+        if (index != cursor) {
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            choose(LineSelection(data, index))
+        }
     }
     val all =
         remember(data, query) {
@@ -82,8 +112,8 @@ internal fun Lines(
             }
         }
     val hosts = remember(all, order) { all.sortedBy { order[it.str("id")] } }
-    val lines = remember(all) { all.flatMap { it.rows("lines") } }
-    val dates = data.series("intervals")
+    val groups = remember(all) { all.map { it.rows("lines") }.filter { it.isNotEmpty() } }
+    val dates = remember(data) { data.series("intervals") }
     val start = cursor?.let { dates.getOrNull(it) }
     val duration = data.num("intervalSeconds") ?: 0.0
     val range =
@@ -92,13 +122,10 @@ internal fun Lines(
             timeText(start, if (duration * dates.size > 86400) "M/d HH:mm" else "HH:mm") +
                 " – " +
                 timeText(start + duration, "HH:mm")
-    val loss = hosts.associateWith { host ->
-        host.rows("lines").count {
-            (cursor != null || host.flag("online") && it.flag("active")) &&
-                (it.reading("loss", cursor) ?: 0.0) > 0
-        }
-    }
-    val affected = loss.values.count { it > 0 }
+    val history = remember(groups, dates.size) { dates.indices.map { lossCoverage(groups, it) } }
+    val current = remember(groups) { lossCoverage(groups, null) }
+    val coverage = cursor?.let { history.getOrNull(it) } ?: current
+    val affected = coverage.hosts
     val foreground = androidx.lifecycle.compose.LocalLifecycleOwner.current
     var failed by remember { mutableIntStateOf(0) }
     var lastRefresh by remember { mutableIntStateOf(refresh) }
@@ -130,44 +157,41 @@ internal fun Lines(
         }
     }
     val stacked = LocalDensity.current.fontScale > 1.18f
-    val history =
-        remember(lines, dates.size) {
-            val readings = lines.map { it.series("lossHistory") }
-            dates.indices.map { i ->
-                val available = readings.mapNotNull { it.getOrNull(i) }
-                if (available.isEmpty()) null
-                else available.count { it > 0 } to available.any { it >= 100 }
-            }
-        }
-    val callback by rememberUpdatedState(::select)
     LazyColumn(
         Modifier.fillMaxSize(),
         state = list,
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 124.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (lines.isNotEmpty() || failed > 0)
+        if (groups.isNotEmpty() || failed > 0)
             item("summary") {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
                     val tint = if (affected > 0) p.amber else p.ocean
-                    val measured = lines.count { it.reading("loss", cursor) != null }
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        if (cursor == null) Orb(tint) else Symbol("clock", 20, p.accent)
-                        Spacer(Modifier.width(7.dp))
-                        Label(
-                            when {
-                                measured == 0 -> "暂无丢包读数"
-                                affected == 0 -> "未发现丢包"
-                                else -> "$affected 台有丢包"
-                            },
-                            19,
-                            if (affected == 0) p.text else p.amber,
-                            semi,
-                            Modifier.weight(1f),
-                        )
-                        Label("${loss.values.sum()}/$measured 条线路", 14, p.muted)
+                    FlowRow(
+                        Modifier.fillMaxWidth().heightIn(min = 36.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (cursor == null) Orb(tint) else Symbol("clock", 20, p.accent)
+                            Spacer(Modifier.width(7.dp))
+                            Label(
+                                when {
+                                    coverage.observed == 0 -> "暂无丢包读数"
+                                    affected == 0 -> "未发现丢包"
+                                    else -> "$affected 台有丢包"
+                                },
+                                19,
+                                if (affected == 0) p.text else p.amber,
+                                semi,
+                                Modifier.marked(),
+                                lettering = 22,
+                            )
+                        }
+                        if (coverage.observed > 0)
+                            Label("${coverage.affected}/${coverage.observed} 条线路", 14, p.muted)
                     }
-                    if (history.any { it != null }) {
+                    if (history.any { it.observed > 0 }) {
                         Canvas(
                             Modifier.fillMaxWidth()
                                 .height(72.dp)
@@ -190,16 +214,16 @@ internal fun Lines(
                             val step = size.width / history.size
                             val width = step * .62f
                             val maxValue =
-                                (history.maxOfOrNull { it?.first ?: 0 } ?: 1).coerceAtLeast(1)
+                                (history.maxOfOrNull { it.affected } ?: 1).coerceAtLeast(1)
                             history.forEachIndexed { index, item ->
-                                val hits = item?.first ?: 0
+                                val hits = item.affected
                                 val h =
                                     if (hits == 0) 4.dp.toPx()
                                     else hits.toFloat() / maxValue * (size.height - 26.dp.toPx())
                                 val tintBar =
                                     when {
-                                        item == null -> p.hint
-                                        item.second -> p.danger
+                                        item.observed == 0 -> p.hint
+                                        item.fullLoss > 0 -> p.danger
                                         hits > 0 -> p.amber
                                         else -> p.ocean
                                     }
@@ -223,40 +247,50 @@ internal fun Lines(
                                 )
                             }
                         }
-                        Row(
-                            Modifier.fillMaxWidth().heightIn(min = 34.dp).padding(bottom = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                        FlowRow(
+                            Modifier.fillMaxWidth().heightIn(min = 38.dp).padding(bottom = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            itemVerticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Label(
-                                if (start == null) "近 ${decimal(duration*dates.size/3600)} 小时"
-                                else range,
-                                13,
-                                p.muted,
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (start != null)
-                                Label("回到最新", 13, p.accent, medium, Modifier.press { select(null) })
-                            else
-                                for ((name, color) in
-                                    listOf(
-                                        "无丢包" to p.ocean,
-                                        "丢包" to p.amber,
-                                        "全丢包" to p.danger,
-                                        "缺测" to p.hint,
-                                    )) {
-                                    Spacer(Modifier.width(7.dp))
-                                    Box(
-                                        Modifier.size(
-                                                8.dp,
-                                                if (color == p.ocean || color == p.hint) 3.dp
-                                                else 9.dp,
-                                            )
-                                            .background(color, capsule)
-                                    )
-                                    Spacer(Modifier.width(3.dp))
-                                    Label(name, 11, p.muted)
+                            if (start != null) {
+                                Label(range, 13, p.muted)
+                                if (coverage.fullLoss > 0)
+                                    Label("${coverage.fullLoss} 条全丢包", 13, p.danger)
+                                else Label("历史采样", 13, p.muted)
+                            } else {
+                                val last = history.last()
+                                Label(
+                                    if (last.observed > 0 && last.affected != coverage.affected)
+                                        "末段 ${last.affected} 条丢包"
+                                    else "近 ${decimal(duration*dates.size/3600)} 小时",
+                                    13,
+                                    p.muted,
+                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    for ((name, color) in
+                                        listOf(
+                                            "无丢包" to p.ocean,
+                                            "丢包" to p.amber,
+                                            "全丢包" to p.danger,
+                                            "缺测" to p.hint,
+                                        )) {
+                                        Spacer(Modifier.width(7.dp))
+                                        Box(
+                                            Modifier.size(
+                                                    8.dp,
+                                                    if (color == p.ocean || color == p.hint) 3.dp
+                                                    else 9.dp,
+                                                )
+                                                .background(color, capsule)
+                                        )
+                                        Spacer(Modifier.width(3.dp))
+                                        Label(name, 11, p.muted)
+                                    }
                                 }
+                            }
                         }
+                    } else if (groups.isNotEmpty()) {
+                        Label("面板未提供丢包历史", 13, p.muted, modifier = Modifier.padding(bottom = 10.dp))
                     }
                     if (failed > 0)
                         Label(
@@ -267,7 +301,7 @@ internal fun Lines(
                         )
                 }
             }
-        if (lines.isNotEmpty() || query.isNotEmpty())
+        if (groups.isNotEmpty() || query.isNotEmpty())
             items(hosts, key = { it.str("id") }) { host ->
                 val probes = remember(host) { host.rows("lines") }
                 val traces = remember(probes) { probes.map { it.series("pingHistory") } }
@@ -334,7 +368,7 @@ internal fun Lines(
                     }
                 }
             }
-        if (hosts.isEmpty() || (query.isEmpty() && lines.isEmpty()))
+        if (hosts.isEmpty() || (query.isEmpty() && groups.isEmpty()))
             item("none") {
                 Label(
                     if (query.isNotEmpty()) "没有匹配的服务器" else "暂无线路读数",

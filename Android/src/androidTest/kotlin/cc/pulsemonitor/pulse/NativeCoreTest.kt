@@ -458,7 +458,16 @@ class NativeCoreTest {
             val nodes = large.rows("servers")
             assertEquals(40, nodes.size)
             assertEquals(37, nodes.count { it.flag("online") })
-            val lines = nodes.flatMap { it.rows("lines") }
+            val groups = nodes.map { it.rows("lines") }
+            val current = lossCoverage(groups, null)
+            assertEquals(4, current.hosts)
+            assertEquals(4, current.affected)
+            assertEquals(111, current.observed)
+            assertTrue(current.fullLoss > 0)
+            val last = lossCoverage(groups, large.series("intervals").lastIndex)
+            assertEquals(12, last.affected)
+            assertEquals(111, last.observed)
+            val lines = groups.flatten()
             assertTrue(lines.any { it.num("loss") == 100.0 && it.num("ping") == null })
             for (line in lines) {
                 assertEquals(
