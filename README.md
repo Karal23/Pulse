@@ -1,33 +1,30 @@
 # Pulse
 
-Pulse 是一款原生 iPhone 服务器监控客户端。把 CF-Server-Monitor、Komari 和极简探针接到一起，在总览里看哪台机器离线、流量还剩多少、哪台即将到期。点进一台服务器，可以把资源、网速和线路对齐到同一时刻回看。
+Pulse 是一款原生服务器监控客户端。把 CF-Server-Monitor、Komari、极简探针和 Lite 接到一起，在总览里看哪台机器离线、流量还剩多少、哪台即将到期。点进一台服务器，可以把资源、网速和线路对齐到同一时刻回看。
 
-**[下载未签名 IPA](https://github.com/Karal23/Pulse/releases/latest)** · [面板兼容性](#面板兼容性) · [界面预览](#界面预览) · [使用指南](docs/guide.md)
+**[下载未签名 IPA](https://github.com/Karal23/Pulse/releases/latest)** · [兼容性](#面板兼容性) · [截图](#界面预览) · [导入主题](#主题与布局) · [指南](docs/guide.md)
 
-当前源码还包含 [Android 原生客户端](Android/README.md) 和 [两端通用的主题包](Themes/README.md)，支持从 GitHub 仓库导入、在本机预览和调整，点「应用」后切换。两端实验版均已接入 [Lite 2.4.0](https://github.com/nuomiiiii/Lite/releases/tag/2.4.0)。可以自动识别或手选 Lite，支持访客、账号与两步验证码、系统 API Key。Pulse 只使用 Key 读取数据，管理操作需要账号登录。单机的「流量与续费」按面板返回的数据展示带宽、有效流量额度、下次重置、到期时刻和剩余价值。
+**版本说明**　已发布的 iPhone 版 6.0.1 支持 CF-Server-Monitor、Komari 和极简探针。新增的 [Lite](#lite) 和 [手绘主题](#主题与布局) 可在当前 iOS 与 [Android](Android/README.md) 开发版中体验，尚未包含在 6.0.1 的 IPA 中。
 
-实验版还支持 [极光手帐](Themes/Pulse-Prism.pulsetheme)。格纸、昼夜插画、卡片轮廓和仪表形状都保存在主题文件中。可以按 [主题格式](Themes/README.md) 替换图形或调整布局，无需改动客户端。
-
-下方下载说明和实测版本适用于已发布的 iPhone 版，实验功能尚未随之发布。
-
-![Pulse 多面板总览与切换菜单，展示三个来源的在线状态、流量和到期时间](docs/screenshots/multi-panel.webp)
+![开发版汇总四个面板的在线状态、流量与到期时间，右侧打开面板切换菜单](docs/screenshots/multi-panel.webp)
 
 ## 面板兼容性
 
-下表是 **Pulse 6.0.0 实际连接验证过的面板服务端版本**。Pulse 直接访问面板 API，6.0.1 仅修正图标打包。服务器上安装的采集 Agent 另有版本号。
+Pulse 直接访问面板 API。下表列出对接的**面板服务端版本**，服务器上的采集 Agent 另有版本号。前三项在 iPhone 版 6.0.0 实际连接验证过，6.0.1 仅修正图标打包。Lite 对应开发版。
 
-| 面板 | 已验证版本 | 私有面板的访问方式 |
+| 面板 | 服务端版本 | 私有面板的访问方式 |
 | --- | --- | --- |
 | [CF-Server-Monitor](https://github.com/huilang-me/CF-Server-Monitor) | [2.8.8 Beta3](https://github.com/huilang-me/CF-Server-Monitor/blob/9e21fa8c9a804bb2332dcc8ef833cab4f23a2c6c/version.json) | 只读 App 口令或面板账号 |
 | [Komari](https://github.com/komari-monitor/komari) | [1.7.0](https://github.com/komari-monitor/komari/releases/tag/1.7.0) | 账号密码，支持两步验证。也可用系统 API Key 查看 |
 | [极简探针](https://github.com/monitor-probe/monitor) | [v1.6.1](https://github.com/monitor-probe/monitor/releases/tag/v1.6.1) | 应急密码 |
+| [Lite](https://github.com/nuomiiiii/Lite)（开发版） | [2.4.0](https://github.com/nuomiiiii/Lite/releases/tag/2.4.0) | 账号密码，支持两步验证。也可用系统 API Key 查看 |
 
 CF 的实测环境基于上述版本做过定制，线上验证限于访客读取。版本号仅表示验证范围。**面板升级或二次开发可能改变接口**，影响登录、实时更新、历史记录或管理操作。反馈问题时请附上 Pulse 和面板的版本号，并隐去真实地址、账号和凭据。
 
 ## 安装与连接
 
 1. 在 [Releases](https://github.com/Karal23/Pulse/releases) 下载 IPA，自行签名安装。需要 **iOS 26.0 或更高版本** 的 iPhone。可用同一版本的 `SHA256SUMS` 核对签名前的文件。
-2. 输入自己的域名或 HTTPS 地址，保留反向代理的路径前缀。默认自动识别面板类型，也可手动选择。公开面板直接点「连接面板」，私有面板按上表选择身份。
+2. 输入自己的域名或 HTTPS 地址，保留反向代理的路径前缀。默认自动识别面板类型，也可[手动选择](docs/screenshots/connection.webp)。公开面板直接点「连接面板」，私有面板按上表选择身份。
 3. 在总览右上角点叠层图标添加或切换面板。选「全部面板」跨站查看，点服务器进入它所属面板的详情。管理时先切回单个面板，再用管理身份登录。
 
 **从 5.x 升级时**，请沿用原签名团队、包标识与钥匙串权限，以便读取之前的面板和置顶记录。保存多面板配置后，5.x 无法读取新版配置。[连接、切换与升级说明](docs/guide.md#开始使用)
@@ -35,6 +32,15 @@ CF 的实测环境基于上述版本做过定制，线上验证限于访客读�
 ## 界面预览
 
 以下浅色与深色截图均来自 iPhone 模拟器，使用虚构面板和演示数据。点图放大，或进入各面板的完整图集。
+
+### Lite
+
+台北节点还剩 **188 GB**，6 天后到期。在「对比」里按到期日查看各台余量，再点进「流量与续费」核对下次重置时间。带宽、有效额度、到期时刻和剩余价值按面板返回的数据展示。[查看 Lite 全部 7 张](docs/screenshots/lite/)
+
+<p align="center">
+  <img src="docs/screenshots/lite/overview.webp" width="400" alt="Lite 总览中台北节点余量最少，进入单机查看资源、上下行和三条线路">
+  <img src="docs/screenshots/lite/plans.webp" width="400" alt="按到期日比较流量，台北节点共 500 GB、已用 312 GB，详情列出下次重置、到期时刻和剩余价值">
+</p>
 
 ### CF-Server-Monitor
 
@@ -63,16 +69,36 @@ CF 的实测环境基于上述版本做过定制，线上验证限于访客读�
   <img src="docs/screenshots/monitor/admin.webp" width="400" alt="极简探针服务器管理及单台服务器的限额、计量方式和每月重置日">
 </p>
 
+## 主题与布局
+
+iOS 和 Android 开发版可以使用同一个主题包。「极光手帐」把总览换成格纸上的双列手绘卡片。切换深色外观，山间的太阳也会换成月亮和星星。
+
+1. 从连接页的「外观」或面板的「设置」进入「主题与布局」。
+2. 在「我的主题」粘贴[极光手帐的仓库地址](https://github.com/Karal23/Pulse-Themes)或下面的简写，点「导入」。
+
+   ```text
+   Karal23/Pulse-Themes
+   ```
+
+3. 点「极光手帐」预览总览、对比和单机页，试试切换明暗、单双列或读数样式。**点「应用」才会切换整个 App**，只点「保存」会保留调整，当前主题不变。
+
+<p align="center">
+  <img src="docs/screenshots/themes/import.webp" width="400" alt="输入 GitHub 仓库地址，导入后极光手帐出现在我的主题中，当前仍使用 Pulse">
+  <img src="docs/screenshots/themes/overview.webp" width="400" alt="极光手帐应用后的浅色和深色总览，格纸上有手绘山景、胶带和圆环读数">
+</p>
+
+[查看完整图解（4 张）](docs/screenshots/themes/) · [极光手帐主题文件](Themes/Pulse-Prism.pulsetheme) · [制作与分享主题](Themes/README.md)
+
 ## 数据与权限
 
 - 监控数据直接来自你配置的面板。Pulse 在前台同步，优先使用 WebSocket，并合并重复历史请求。请求会计入面板所用服务的用量。[请求频率](docs/guide.md#请求频率)
-- 每个面板的连接信息和访问凭据分别保存在本机钥匙串。Pulse 不保存管理员密码、应急密码或两步验证码。使用 Komari 系统 API Key 时，Pulse 只提供查看功能，密钥本身在服务端可能仍有写权限。[数据与隐私](docs/guide.md#数据与隐私)
+- iPhone 上每个面板的连接信息和访问凭据分别保存在本机钥匙串。Pulse 不保存管理员密码、应急密码或两步验证码。使用 Komari 或 Lite 系统 API Key 时，Pulse 只提供查看功能，密钥本身在服务端可能仍有写权限。[数据与隐私](docs/guide.md#数据与隐私)
 - 「全部面板」仅汇总成功读取的来源。同一台物理机上报到两个面板会计两次。流量按每台的计费规则计算，不同套餐的余额不能互相抵扣。[指标口径](docs/guide.md#指标口径)
 - 以管理身份登录单个面板后出现「管理」标签。保存设置和增删服务器会直接改动所连面板。可用功能与历史范围取决于面板配置和当前身份。[管理说明](docs/guide.md#管理)
 
 ## 从源码构建
 
-项目使用 SwiftUI、Swift Charts 和 SwiftPM，无第三方运行时依赖。可在配置好 iPhoneOS SDK 和 xtool 的环境中运行以下命令。
+iOS 客户端使用 SwiftUI、Swift Charts 和 SwiftPM，无第三方运行时依赖。Android 请参阅 [Android 构建说明](Android/README.md#构建)。可在配置好 iPhoneOS SDK 和 xtool 的环境中运行以下命令。
 
 ```bash
 swift test

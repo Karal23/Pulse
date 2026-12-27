@@ -1,6 +1,6 @@
 # Pulse · Komari
 
-[项目首页](../../../README.md) · [使用指南](../../guide.md) · [CF-Server-Monitor](../cf-server-monitor/) · [极简探针](../monitor/)
+[首页](../../../README.md) · [指南](../../guide.md) · [CF](../cf-server-monitor/) · [极简探针](../monitor/) · [Lite](../lite/) · [主题](../themes/)
 
 Pulse 6.0.0 · [面板 1.7.0](https://github.com/komari-monitor/komari/releases/tag/1.7.0) · iPhone 模拟器演示数据
 

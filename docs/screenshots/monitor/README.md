@@ -1,6 +1,6 @@
 # Pulse · 极简探针
 
-[项目首页](../../../README.md) · [使用指南](../../guide.md) · [CF-Server-Monitor](../cf-server-monitor/) · [Komari](../komari/)
+[首页](../../../README.md) · [指南](../../guide.md) · [CF](../cf-server-monitor/) · [Komari](../komari/) · [Lite](../lite/) · [主题](../themes/)
 
 Pulse 6.0.0 · [面板 v1.6.1](https://github.com/monitor-probe/monitor/releases/tag/v1.6.1) · iPhone 模拟器演示数据
 
