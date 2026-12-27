@@ -196,16 +196,19 @@ internal fun Workspace(model: PulseModel) {
                                             Modifier.align(Alignment.CenterStart).fillMaxWidth(.52f)
                                         ) {
                                             Label("Pulse", 22, p.text, bold, lettering = 26)
-                                            Label(
-                                                listOfNotNull(
-                                                        data.str("title"),
-                                                        data.num("timestamp")?.let { timeText(it) },
-                                                    )
-                                                    .joinToString(" · "),
-                                                11,
-                                                p.muted,
-                                                medium,
-                                            )
+                                            val title = data.str("title")
+                                            val sync = data.num("timestamp")?.let { timeText(it) }
+                                            if (density.fontScale >= 1.5f && sync != null) {
+                                                Label(title, 11, p.muted, medium)
+                                                Label(sync, 11, p.muted, medium)
+                                            } else {
+                                                Label(
+                                                    listOfNotNull(title, sync).joinToString(" · "),
+                                                    11,
+                                                    p.muted,
+                                                    medium,
+                                                )
+                                            }
                                         }
                                     } else {
                                         Box(

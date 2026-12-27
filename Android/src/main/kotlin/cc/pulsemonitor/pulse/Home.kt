@@ -154,7 +154,7 @@ internal fun Home(
                     }
                 if (block == "totals" && (data.optInt("online") > 0 || data.has("monthly")))
                     item("totals") {
-                        Row(
+                        FlowRow(
                             Modifier.fillMaxWidth()
                                 .padding(
                                     start = 7.dp,
@@ -163,13 +163,18 @@ internal fun Home(
                                     bottom = if (layout.compact) 9.dp else 13.dp,
                                 ),
                             horizontalArrangement = Arrangement.spacedBy(9.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            maxItemsInEachRow = if (wideType) 1 else 3,
                         ) {
                             listOf("down", "up", "monthly").forEach { key ->
                                 val flow = key != "monthly"
-                                Column(
+                                FlowRow(
                                     Modifier.weight(1f).press {
                                         compare(if (flow) "network" else "plans", 0)
                                     },
+                                    maxItemsInEachRow = if (wideType) 2 else 1,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    itemVerticalAlignment = Alignment.CenterVertically,
                                     verticalArrangement = Arrangement.spacedBy(2.dp),
                                 ) {
                                     Row(
@@ -206,7 +211,7 @@ internal fun Home(
                     }
                 if (block == "plans" && all.any { it.has("limit") || it.has("days") })
                     item("plans") {
-                        HomePlan(data, all) { compare("plans", 0) }
+                        HomePlan(data, all, wideType) { compare("plans", 0) }
                     }
             }
         item("heading") {
@@ -283,7 +288,7 @@ internal fun Home(
 }
 
 @Composable
-private fun HomePlan(data: RowData, rows: List<RowData>, show: () -> Unit) {
+private fun HomePlan(data: RowData, rows: List<RowData>, stacked: Boolean, show: () -> Unit) {
     val p = ink
     val nearest = rows.firstOrNull { it.str("id") == data.str("nearest") }
     val lowest = rows.firstOrNull { it.str("id") == data.str("lowest") }
@@ -292,66 +297,82 @@ private fun HomePlan(data: RowData, rows: List<RowData>, show: () -> Unit) {
     val over = data.optInt("over")
     val expired = data.optInt("expired")
     Tile(Modifier.padding(horizontal = 7.dp).press(action = show), radius = 20) {
-        Row(
+        Box(
             Modifier.fillMaxWidth().padding(start = 15.dp, end = 12.dp, top = 11.dp, bottom = 7.dp)
         ) {
-            if (limited > 0)
-                Column(Modifier.weight(1.15f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Label(
-                        "剩余流量",
-                        14,
-                        if (p.skin == null) p.muted else p.text,
-                        modifier = Modifier.marked(1),
-                        lettering = 17,
-                    )
-                    Label(if (measured > 0) data.traffic("remaining") else "未知", 20, p.text, bold)
-                    Label(quotaSummary(limited, measured), 13, p.muted)
-                }
-            if (rows.any { it.has("days") }) {
+            FlowRow(
+                Modifier.fillMaxWidth().padding(end = 14.dp),
+                maxItemsInEachRow = if (stacked) 1 else Int.MAX_VALUE,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 if (limited > 0)
-                    Box(
-                        Modifier.padding(end = 16.dp)
-                            .width(.6.dp)
-                            .height(60.dp)
-                            .background(p.stroke)
-                    )
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Label(
-                        "最近到期",
-                        14,
-                        if (p.skin == null) p.muted else p.text,
-                        modifier = Modifier.marked(2),
-                        lettering = 17,
-                    )
-                    Label(
-                        nearest?.str("countdown") ?: "均已过期",
-                        17,
-                        nearest?.expiryInk(p)?.takeIf { it != p.muted } ?: p.text,
-                        bold,
-                    )
-                    Label(nearest?.str("name") ?: "—", 13, p.muted)
+                    Column(
+                        Modifier.weight(1.15f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Label(
+                            "剩余流量",
+                            14,
+                            if (p.skin == null) p.muted else p.text,
+                            modifier = Modifier.marked(1),
+                            lettering = 17,
+                        )
+                        Label(
+                            if (measured > 0) data.traffic("remaining") else "未知",
+                            20,
+                            p.text,
+                            bold,
+                        )
+                        Label(quotaSummary(limited, measured), 13, p.muted)
+                    }
+                if (rows.any { it.has("days") }) {
+                    if (limited > 0 && !stacked)
+                        Box(
+                            Modifier.padding(end = 16.dp)
+                                .width(.6.dp)
+                                .height(60.dp)
+                                .background(p.stroke)
+                        )
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Label(
+                            "最近到期",
+                            14,
+                            if (p.skin == null) p.muted else p.text,
+                            modifier = Modifier.marked(2),
+                            lettering = 17,
+                        )
+                        Label(
+                            nearest?.str("countdown") ?: "均已过期",
+                            17,
+                            nearest?.expiryInk(p)?.takeIf { it != p.muted } ?: p.text,
+                            bold,
+                        )
+                        Label(nearest?.str("name") ?: "—", 13, p.muted)
+                    }
                 }
             }
-            Symbol("chevron", 14, p.hint)
+            Symbol("chevron", 14, p.hint, Modifier.align(Alignment.TopEnd))
         }
         if (over > 0 || expired > 0)
             Column(Modifier.padding(horizontal = 15.dp)) {
                 Rule()
-                Row(
+                FlowRow(
                     Modifier.heightIn(min = 34.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
                 ) {
-                    if (over > 0) {
-                        Symbol("alert", 17, p.danger)
-                        Spacer(Modifier.width(7.dp))
-                        Label("$over 台流量超额", 14, p.danger, medium)
-                    }
-                    if (over > 0 && expired > 0) Spacer(Modifier.width(18.dp))
-                    if (expired > 0) {
-                        Symbol("calendar", 16, p.danger)
-                        Spacer(Modifier.width(7.dp))
-                        Label("$expired 台已过期", 14, p.danger, medium)
-                    }
+                    if (over > 0)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Symbol("alert", 17, p.danger)
+                            Spacer(Modifier.width(7.dp))
+                            Label("$over 台流量超额", 14, p.danger, medium)
+                        }
+                    if (expired > 0)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Symbol("calendar", 16, p.danger)
+                            Spacer(Modifier.width(7.dp))
+                            Label("$expired 台已过期", 14, p.danger, medium)
+                        }
                 }
             }
         else if (measured > 1 && lowest != null)
