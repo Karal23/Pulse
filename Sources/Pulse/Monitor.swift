@@ -396,7 +396,15 @@ final class Monitor {
         rebuild()
     }
 
-    // The two additional backends have no fleet-wide series endpoint. Only
+    // Keep panel URLs and node IDs in the pending batch. Returning them in a
+    // large task-group tuple corrupts URL storage in optimized Android builds.
+    private struct LineResult: Sendable {
+        let index: Int
+        let history: ProbeHistory?
+        let rejected: Bool
+    }
+
+    // Backends besides CF have no fleet-wide series endpoint. Only
     // load the visible group while Lines is open. Keep the hub's history
     // semaphore available for someone opening a server at the same time.
     func loadLines(force: Bool = false) async -> Int {
@@ -411,20 +419,27 @@ final class Monitor {
         var denied = Set<URL>()
         for start in stride(from: 0, to: pending.count, by: 3) {
             guard sessionID == session, !Task.isCancelled else { break }
-            await withTaskGroup(of: (URL, String, ProbeHistory?, Bool).self) { group in
-                for (panel, id) in pending[start..<min(pending.count, start + 3)] where !denied.contains(panel.url) {
+            await withTaskGroup(of: LineResult.self) { group in
+                for index in start..<min(pending.count, start + 3) {
+                    let (panel, id) = pending[index]
+                    guard !denied.contains(panel.url) else { continue }
                     group.addTask { [client] in
-                        do { return (panel.url, id, try await client.lines(panel, id: id), false) }
-                        catch { return (panel.url, id, nil, (error as? PanelError)?.deniesAccess == true) }
+                        do {
+                            let history = try await client.lines(panel, id: id)
+                            return LineResult(index: index, history: history, rejected: false)
+                        } catch {
+                            return LineResult(index: index, history: nil, rejected: (error as? PanelError)?.deniesAccess == true)
+                        }
                     }
                 }
-                for await (url, id, result, rejected) in group {
+                for await result in group {
+                    let (panel, id) = pending[result.index]
                     guard session == sessionID, !Task.isCancelled,
-                          let source = sources[url], source.dashboard?.server(id: id) != nil else { continue }
-                    if rejected, denied.insert(url).inserted { await refresh(source.panel) }
-                    guard let result else { errors += 1; continue }
-                    source.lines[id] = (result, .now)
-                    source.dashboard?.applyLines(result, id: id)
+                          let source = sources[panel.url], source.dashboard?.server(id: id) != nil else { continue }
+                    if result.rejected, denied.insert(panel.url).inserted { await refresh(source.panel) }
+                    guard let history = result.history else { errors += 1; continue }
+                    source.lines[id] = (history, .now)
+                    source.dashboard?.applyLines(history, id: id)
                 }
             }
         }

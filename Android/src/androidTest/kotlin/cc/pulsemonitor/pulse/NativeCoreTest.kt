@@ -358,6 +358,16 @@ class NativeCoreTest {
             assertTrue(visible.all { it.str("kind") == "Lite" })
             assertEquals("TW", visible.first().str("region"))
             assertEquals("USD 3.25", visible.first().str("residual"))
+            repeat(4) {
+                val summary = request("lines", "force" to "true")
+                assertEquals(0, summary.getInt("failedLines"))
+                val results = summary.getJSONObject("state").rows("servers")
+                assertEquals(
+                    visible.map { it.str("id") }.toSet(),
+                    results.map { it.str("id") }.toSet(),
+                )
+                assertTrue(results.filter { it.flag("online") }.all { it.rows("lines").size == 3 })
+            }
             val liteLogin =
                 connect(
                     "lite-lock.test",
@@ -371,7 +381,8 @@ class NativeCoreTest {
             val liteSession = "session" to liteLogin.str("session")
             val liteRow = request("manage", liteSession).rows("managed").first()
             val targetLite = "id" to liteRow.str("id")
-            val configured = request("nodeConfiguration", liteSession, targetLite).getJSONObject("configured")
+            val configured =
+                request("nodeConfiguration", liteSession, targetLite).getJSONObject("configured")
             assertEquals("400", configured.str("limit"))
             request("saveNode", liteSession, targetLite, "group" to "示例", "code" to "111111")
             assertEquals("示例", request("manage", liteSession).rows("managed").first().str("group"))
