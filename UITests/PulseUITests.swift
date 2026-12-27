@@ -442,6 +442,34 @@ final class PulseUITests: XCTestCase {
         waitFor("liteReset")
         waitFor("liteResidual")
         waitFor("BackButton").tap()
+        tab("线路")
+        waitFor("line-node-0-task_7")
+        tab("总览")
+        removePanel()
+    }
+
+    func testLitePrivatePanelEditsBaseAllowanceOnly() {
+        launchUnconfigured()
+        enter("lite-lock.test", into: "address")
+        waitFor("loginPanel").tap()
+        enter("Tester", into: "loginName")
+        enter("sample", into: "loginPassword")
+        waitFor("signIn").tap()
+        XCTAssertTrue(waitFor("loginError").label.contains("两步验证"))
+        enter("111111", into: "loginCode")
+        waitFor("signIn").tap()
+        XCTAssertEqual(waitFor("allNodes").label, "6/7 台在线")
+        declinePasswordSave()
+        tab("管理")
+        waitFor("manage-node-0").tap()
+        // The dashboard includes an extra 100 GB supplied by a traffic pack.
+        XCTAssertEqual(waitFor("editNodeLimit").value as? String, "400")
+        waitFor("adminCancel").tap()
+        tab("总览")
+        signOut()
+        waitFor("面板访问受限")
+        XCTAssertFalse(element("server-node-0").exists)
+        XCTAssertFalse(app.tabBars.buttons["管理"].exists)
         removePanel()
     }
 
